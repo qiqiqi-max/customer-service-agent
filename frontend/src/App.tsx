@@ -1,7 +1,7 @@
 import { ClipboardCheck, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api } from "./api/client";
-import { DEFAULT_ACCOUNT_ID, SCENARIOS } from "./data/workbench";
+import { DEFAULT_ACCOUNT_ID, FUNCTION_LABELS, SCENARIOS } from "./data/workbench";
 import { botUsageToInsights, collectInsights, normalizeResult } from "./lib/insights";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import type {
@@ -151,7 +151,7 @@ export function App() {
       setExecutionRecords((toolPayload.tool_calls ?? []).map((item, index) => ({
         id: String(item.id ?? index),
         action: "历史工具调用",
-        tool: item.tool_name ?? "未命名工具",
+        tool: FUNCTION_LABELS.get(item.tool_name ?? "") || item.tool_name || "未命名工具",
         input: item.input_json,
         output: item.output_json
       })));

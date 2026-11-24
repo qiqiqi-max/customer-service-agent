@@ -78,3 +78,4 @@ export const SCENARIOS: ScenarioPreset[] = [
 export const DEFAULT_ACCOUNT_ID = "100000";
 
 export const FUNCTION_LABELS = new Map(SUPPORT_FUNCTIONS.map((item) => [item.key, item.label]));
+FUNCTION_LABELS.set("pack_track", "物流咨询");

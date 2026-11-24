@@ -43,6 +43,8 @@ from llm_provider import (
     run_openai_compatible_chat,
     stream_openai_compatible_chat,
 )
+from proxy_config import normalize_proxy_exclusions
+from sdk_tool_trace import capture_sdk_tool_calls
 from mock_agent import make_mock_chat_response, stream_mock_response
 from next_question import next_question_chat
 from observability import configure_observability, elapsed_ms, log_event, monotonic
@@ -234,6 +236,7 @@ async def custom_support_chat(
                 )
         return
 
+    tools, sdk_tool_action = capture_sdk_tool_calls(tools)
     llm = BaseChatLanguageModel(
         model=endpoint_id,
         messages=messages,
@@ -270,20 +273,29 @@ async def custom_support_chat(
                     streamed_text.append(content_delta)
                 yield resp
             completed = True
-        finally:
-            # Runs on normal completion, client disconnect (generator close) and
-            # upstream errors, so the user message and any partial reply are kept.
-            record_chat_turn(
-                conversation_id,
-                request,
-                _text_response(
+            if sdk_tool_action.tool_details:
+                final_response = _text_response(
                     response_id=last_response_id,
                     model=last_model,
                     text="".join(streamed_text),
-                    bot_usage=last_bot_usage,
+                    bot_usage=last_bot_usage.model_copy(deep=True) if last_bot_usage else None,
                     conversation_id=conversation_id,
-                ),
+                )
+                _append_action_detail(final_response, sdk_tool_action.model_copy(deep=True))
+                yield _final_stream_chunk(final_response)
+        finally:
+            # Runs on normal completion, client disconnect (generator close) and
+            # upstream errors, so the user message and any partial reply are kept.
+            recorded_response = _text_response(
+                response_id=last_response_id,
+                model=last_model,
+                text="".join(streamed_text),
+                bot_usage=last_bot_usage.model_copy(deep=True) if last_bot_usage else None,
+                conversation_id=conversation_id,
             )
+            if sdk_tool_action.tool_details:
+                _append_action_detail(recorded_response, sdk_tool_action.model_copy(deep=True))
+            record_chat_turn(conversation_id, request, recorded_response)
             log_event(
                 "llm.volcengine_stream",
                 level="info" if completed else "warning",
@@ -296,12 +308,23 @@ async def custom_support_chat(
             )
     else:
         model_started = monotonic()
-        resp = await llm.arun(
-            functions=tools,
-            additional_system_prompts=[knowledge_prompt],
-            extra_headers=get_auth_header(),
-            extra_body={"thinking": {"type": "disabled"}},
-        )
+        resp = None
+        try:
+            resp = await llm.arun(
+                functions=tools,
+                additional_system_prompts=[knowledge_prompt],
+                extra_headers=get_auth_header(),
+                extra_body={"thinking": {"type": "disabled"}},
+            )
+        finally:
+            if resp is None and sdk_tool_action.tool_details:
+                failed_response = _text_response(
+                    response_id=None, model=endpoint_id, text="", bot_usage=None,
+                    conversation_id=conversation_id,
+                )
+                _append_action_detail(failed_response, action_detail)
+                _append_action_detail(failed_response, sdk_tool_action.model_copy(deep=True))
+                await asyncio.to_thread(record_chat_turn, conversation_id, request, failed_response)
         log_event(
             "llm.volcengine_chat",
             account_id=account_id,
@@ -315,6 +338,8 @@ async def custom_support_chat(
                 resp.merge_bot_usages(BotUsage(action_details=[action_detail]))
             else:
                 resp.bot_usage = BotUsage(action_details=[action_detail])
+        if sdk_tool_action.tool_details:
+            _append_action_detail(resp, sdk_tool_action.model_copy(deep=True))
         attach_conversation_metadata(resp, conversation_id)
         await asyncio.to_thread(record_chat_turn, conversation_id, request, resp)
         yield resp
@@ -924,6 +949,7 @@ def configure_runtime() -> None:
 
 
 def create_server() -> BotServer:
+    normalize_proxy_exclusions()
     server: BotServer = BotServer(
         runner=get_runner(custom_support_chat),
         health_check_path="/v1/ping",
