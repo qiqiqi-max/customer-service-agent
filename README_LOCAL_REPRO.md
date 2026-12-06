@@ -158,13 +158,17 @@ This script will:
 
 - load local environment variables from `.env.local`
 - apply Alembic database migrations
-- ensure starter MySQL data exists without clearing existing records
+- preserve existing data and leave a production database empty until actual business data is imported
 - start the backend
 - wait for `/v1/ping`
 - start the React workbench
 - open the browser at `http://127.0.0.1:5173`
 
-To intentionally reset starter product/order/tracking/FAQ data, run:
+Only `MOCK_MODE=True` or `BUSINESS_DATA_PROVIDER=mock` enables automatic demo
+seeding. Use a separate demo database. To explicitly populate starter data there,
+run `python -m tools.seed_mysql_data`; production queries never create demo orders.
+
+To intentionally reset starter product/order/tracking/FAQ data in a demo database, run:
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.seed_mysql_data --reset

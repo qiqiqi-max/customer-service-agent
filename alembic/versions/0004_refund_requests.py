@@ -41,8 +41,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_refund_requests_updated_at", table_name="refund_requests")
-    op.drop_index("ix_refund_requests_status", table_name="refund_requests")
-    op.drop_index("ix_refund_requests_order_id", table_name="refund_requests")
-    op.drop_index("ix_refund_requests_account_id", table_name="refund_requests")
     op.drop_table("refund_requests")

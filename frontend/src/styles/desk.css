@@ -1,6 +1,6 @@
 .desk {
   display: flex;
-  gap: 16px;
+  gap: 0;
   height: 100%;
   min-height: 0;
 }
@@ -12,6 +12,9 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 /* Toolbar with scenario / tools / shelf switches */
@@ -20,8 +23,9 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 8px;
+  min-height: 58px;
+  padding: 12px 24px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -30,8 +34,19 @@
 }
 
 .archive-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.archive-state::before {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
 }
 
 .archive-state.is-saved {
@@ -50,14 +65,15 @@
   padding: 0 8px 0 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  background: var(--surface);
   font-size: 13px;
 }
 
 .popover-trigger:hover,
 .popover-trigger[aria-expanded="true"] {
-  border-color: var(--line-strong);
-  background: var(--surface);
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary-hover);
 }
 
 .popover-trigger em {
@@ -66,7 +82,7 @@
 }
 
 .popover-trigger strong {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .popover-trigger svg {
@@ -151,10 +167,10 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
   min-height: 0;
-  padding: 20px;
-  background: var(--surface-2);
+  padding: 28px 32px;
+  background: var(--bg);
   overflow-y: auto;
 }
 
@@ -184,6 +200,7 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -193,16 +210,20 @@
 }
 
 .msg.is-assistant .bubble {
-  border-color: transparent;
+  border-color: var(--primary-border);
   border-top-right-radius: 4px;
   background: var(--primary-soft);
+}
+
+.msg.is-assistant .msg-role {
+  color: var(--primary-hover);
 }
 
 .msg-notice {
   align-self: center;
   max-width: 90%;
   padding: 5px 12px;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--surface-3);
   color: var(--ink-2);
   font-size: 12px;
@@ -241,29 +262,64 @@
 /* Empty state */
 .welcome {
   display: grid;
-  gap: 14px;
-  width: min(560px, 100%);
+  gap: 0;
+  flex: none;
+  width: min(620px, 100%);
   margin: auto;
-  text-align: center;
+  padding: 28px 0 48px;
+  text-align: left;
+}
+
+.welcome-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .welcome-icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  margin: 0 auto;
-  border-radius: 12px;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--primary-border);
+  border-radius: 16px;
   background: var(--primary-soft);
   color: var(--primary);
 }
 
+.welcome-eyebrow {
+  margin-bottom: 2px;
+  color: var(--primary-hover);
+  font-size: 12px;
+}
+
 .welcome h2 {
-  font-size: 17px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
 }
 
 .welcome > p {
+  margin-top: 18px;
   color: var(--muted);
+  font-size: 13px;
+}
+
+.prompt-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 32px 0 10px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.prompt-section-title > span {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .prompt-list {
@@ -273,24 +329,63 @@
 }
 
 .prompt-card {
-  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.7;
   text-align: left;
+  box-shadow: var(--shadow-sm);
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
 .prompt-card:hover {
-  border-color: var(--primary);
-  color: var(--ink);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary-hover);
+  box-shadow: var(--shadow);
+}
+
+.prompt-number {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.prompt-card > svg {
+  color: var(--primary);
+  transition: transform 0.15s;
+}
+
+.prompt-card:hover > svg {
+  transform: translate(2px, -2px);
 }
 
 /* Composer */
 .composer {
   flex: none;
-  padding: 10px 12px 12px;
+  padding: 16px 24px 20px;
   border-top: 1px solid var(--line);
+}
+
+.composer-label {
+  margin-bottom: 10px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .prompt-chips {
@@ -306,7 +401,7 @@
   max-width: 260px;
   padding: 4px 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink-2);
   font-size: 12px;
@@ -321,9 +416,11 @@
 }
 
 .composer-box {
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .composer-box:focus-within {
@@ -334,7 +431,7 @@
 .composer-box textarea {
   display: block;
   width: 100%;
-  min-height: 52px;
+  min-height: 72px;
   max-height: 180px;
   padding: 10px 12px 4px;
   border: 0;
@@ -355,6 +452,19 @@
 .composer-foot span {
   color: var(--muted);
   font-size: 12px;
+}
+
+.composer-foot kbd {
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 11px;
+}
+
+.composer-foot i {
+  margin: 0 6px;
+  font-style: normal;
 }
 
 .composer-foot .btn {
@@ -390,15 +500,33 @@
     padding: 14px 12px;
   }
 
+  .welcome {
+    padding: 24px 4px;
+  }
+
+  .welcome h2 {
+    font-size: 20px;
+  }
+
   .msg {
     max-width: 88%;
   }
 
   .composer {
-    padding: 8px;
+    padding: 12px;
   }
 
   .composer-foot span {
+    display: none;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1399px) {
+  .chat-toolbar {
+    padding-inline: 16px;
+  }
+
+  .archive-state {
     display: none;
   }
 }

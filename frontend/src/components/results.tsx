@@ -84,9 +84,8 @@ function RefundActions({
   onAction: (refundId: string, action: RefundAction) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
-  const raw = card.raw && typeof card.raw === "object" ? card.raw as RefundRecord : null;
-  const refundId = raw?.refund_id || raw?.id;
-  if (!refundId || !card.status || ["executed", "rejected"].includes(card.status)) return null;
+  const refundId = card.refundId;
+  if (!refundId || (card.status !== "pending_approval" && card.status !== "approved")) return null;
   const resolvedRefundId = refundId;
 
   async function run(action: RefundAction) {
@@ -119,6 +118,8 @@ function refundStatusLabel(status: string) {
     approved: "已批准，待执行",
     executed: "退款已完成",
     rejected: "已拒绝",
-    failed: "执行失败"
+    failed: "执行失败",
+    checking: "正在查询退款状态",
+    unavailable: "退款状态暂不可用"
   }[status] || status;
 }

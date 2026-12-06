@@ -1,4 +1,5 @@
 import asyncio
+import http.client
 import json
 import time
 import urllib.error
@@ -8,6 +9,7 @@ from uuid import uuid4
 
 import config
 from agent_tools import tool_detail_from_call, tool_result_message
+from arkitect.core.errors import APIException
 from arkitect.types.llm.model import (
     ActionDetail,
     ArkChatCompletionChunk,
@@ -16,6 +18,7 @@ from arkitect.types.llm.model import (
     BotUsage,
 )
 from observability import elapsed_ms, log_event, monotonic
+from model_connection import active_provider, connection_settings, current_model_connection
 from volcenginesdkarkruntime.types.chat.chat_completion import Choice
 from volcenginesdkarkruntime.types.chat.chat_completion_chunk import Choice as ChunkChoice
 
@@ -24,7 +27,18 @@ OPENAI_COMPATIBLE_PROVIDERS = {"deepseek", "zhipu", "openai_compatible"}
 
 
 def is_openai_compatible_provider() -> bool:
-    return config.llm_provider in OPENAI_COMPATIBLE_PROVIDERS
+    return current_model_connection() is not None or config.llm_provider in OPENAI_COMPATIBLE_PROVIDERS
+
+
+class ModelProviderError(APIException):
+    """An upstream failure with a message safe for the UI and application logs."""
+
+    def __init__(self, message: str):
+        self.safe_message = message
+        super().__init__(message, code="ModelProviderError", http_code=502, error_type="BadGateway")
+
+    def __str__(self) -> str:
+        return self.safe_message
 
 
 async def run_openai_compatible_chat(
@@ -57,7 +71,7 @@ async def run_openai_compatible_chat(
                 "llm.openai_compatible_round",
                 level="error",
                 ok=False,
-                provider=config.llm_provider,
+                provider=active_provider(),
                 model=selected_model,
                 round=round_index,
                 duration_ms=elapsed_ms(round_started),
@@ -69,7 +83,7 @@ async def run_openai_compatible_chat(
         log_event(
             "llm.openai_compatible_round",
             ok=True,
-            provider=config.llm_provider,
+            provider=active_provider(),
             model=selected_model,
             round=round_index,
             duration_ms=elapsed_ms(round_started),
@@ -89,7 +103,7 @@ async def run_openai_compatible_chat(
     response.bot_usage = _tool_usage(tool_details)
     log_event(
         "llm.openai_compatible_complete",
-        provider=config.llm_provider,
+        provider=active_provider(),
         model=selected_model,
         duration_ms=elapsed_ms(total_started),
         tool_call_count=len(tool_details),
@@ -135,7 +149,7 @@ async def stream_openai_compatible_chat(
         )
         try:
             async for event in _iter_stream_events(response):
-                stream_id = stream_id or event.get("id") or f"{config.llm_provider}-{uuid4().hex}"
+                stream_id = stream_id or event.get("id") or f"{active_provider()}-{uuid4().hex}"
                 created = event.get("created") or created
                 selected_model = event.get("model") or selected_model
                 choices = event.get("choices") or []
@@ -158,7 +172,7 @@ async def stream_openai_compatible_chat(
         log_event(
             "llm.openai_compatible_stream_round",
             ok=True,
-            provider=config.llm_provider,
+            provider=active_provider(),
             model=selected_model,
             round=round_index,
             duration_ms=elapsed_ms(round_started),
@@ -179,7 +193,7 @@ async def stream_openai_compatible_chat(
     response = _make_response(
         content,
         {
-            "id": stream_id or f"{config.llm_provider}-{uuid4().hex}",
+            "id": stream_id or f"{active_provider()}-{uuid4().hex}",
             "created": created,
             "model": selected_model,
             "choices": [{"finish_reason": finish_reason}],
@@ -188,7 +202,7 @@ async def stream_openai_compatible_chat(
     response.bot_usage = _tool_usage(tool_details)
     log_event(
         "llm.openai_compatible_stream_complete",
-        provider=config.llm_provider,
+        provider=active_provider(),
         model=selected_model,
         duration_ms=elapsed_ms(total_started),
         tool_call_count=len(tool_details),
@@ -248,6 +262,8 @@ def _build_chat_request(
         "temperature": temperature,
         "stream": stream,
     }
+    if settings.get("provider") == "volcengine":
+        body["thinking"] = {"type": "disabled"}
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
@@ -274,9 +290,35 @@ def _post_chat_completion(
     request = _build_chat_request(messages, model, temperature, settings, tools, stream=False)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            return json.loads(response.read().decode("utf-8"))
+            payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise _http_error(settings, exc) from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise ModelProviderError("无法连接模型服务，请稍后重试。") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ModelProviderError("模型服务返回了无法解析的响应。") from exc
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise ModelProviderError("模型服务未返回有效的对话结果。")
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        raise ModelProviderError("模型服务未返回有效的对话结果。")
+    content, calls = message.get("content"), message.get("tool_calls")
+    if content is not None and not isinstance(content, str):
+        raise ModelProviderError("模型服务返回了无效的回复内容。")
+    if calls is not None and not isinstance(calls, list):
+        raise ModelProviderError("模型服务返回了无效的工具调用。")
+    for call in calls or []:
+        function = call.get("function") if isinstance(call, dict) else None
+        if not isinstance(function, dict) or not (
+            isinstance(call.get("id"), str) and isinstance(function.get("name"), str)
+            and isinstance(function.get("arguments"), (str, dict))
+        ):
+            raise ModelProviderError("模型服务返回了无效的工具调用。")
+    if content is None and not calls:
+        raise ModelProviderError("模型服务未返回有效的对话结果。")
+    _validate_response_metadata(payload)
+    return payload
 
 
 def _open_chat_stream(
@@ -291,11 +333,20 @@ def _open_chat_stream(
         return urllib.request.urlopen(request, timeout=60)
     except urllib.error.HTTPError as exc:
         raise _http_error(settings, exc) from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise ModelProviderError("无法连接模型服务，请稍后重试。") from exc
 
 
-def _http_error(settings: dict, exc: urllib.error.HTTPError) -> RuntimeError:
-    detail = exc.read().decode("utf-8", errors="replace")
-    return RuntimeError(f"{settings['label']} API returned HTTP {exc.code}: {detail}")
+def _http_error(settings: dict, exc: urllib.error.HTTPError) -> ModelProviderError:
+    messages = {
+        400: "模型请求被拒绝，请检查模型 ID 和服务商是否匹配。",
+        401: "模型 API Key 无效或已过期，请检查后重试。",
+        403: "当前 API Key 没有该模型的调用权限。",
+        404: "模型或接入点不存在，请检查模型 ID。",
+        429: "模型服务限流或额度不足，请检查额度后重试。",
+    }
+    exc.close()
+    return ModelProviderError(messages.get(exc.code, "模型服务暂时不可用，请稍后重试。"))
 
 
 async def _iter_stream_events(response) -> AsyncIterator[dict]:
@@ -359,6 +410,9 @@ def _tool_usage(tool_details: list) -> BotUsage | None:
 
 
 def _provider_settings() -> dict:
+    connection = current_model_connection()
+    if connection:
+        return connection_settings(connection)
     if config.llm_provider == "zhipu":
         return {
             "label": "Zhipu",
@@ -422,11 +476,21 @@ def _assistant_tool_call_message(payload: dict) -> dict:
     }
 
 
+def _validate_response_metadata(payload: dict) -> None:
+    for name, expected in (("id", str), ("model", str), ("created", int)):
+        if payload.get(name) is not None and not isinstance(payload[name], expected):
+            raise ModelProviderError("模型服务返回了无效的响应信息。")
+    choices = payload.get("choices") or []
+    if choices and not isinstance(choices[0].get("finish_reason"), (str, type(None))):
+        raise ModelProviderError("模型服务返回了无效的结束状态。")
+
+
 def _make_response(content: str, raw_payload: dict) -> ArkChatResponse:
+    _validate_response_metadata(raw_payload)
     return ArkChatResponse(
-        id=raw_payload.get("id") or f"deepseek-{uuid4().hex}",
+        id=raw_payload.get("id") or f"{active_provider()}-{uuid4().hex}",
         created=raw_payload.get("created") or int(time.time()),
-        model=raw_payload.get("model") or config.deepseek_model,
+        model=raw_payload.get("model") or _provider_settings()["model"],
         object="chat.completion",
         choices=[
             Choice(
@@ -437,5 +501,5 @@ def _make_response(content: str, raw_payload: dict) -> ArkChatResponse:
                 message={"role": "assistant", "content": content},
             )
         ],
-        metadata={"provider": config.llm_provider},
+        metadata={"provider": active_provider()},
     )

@@ -85,11 +85,21 @@ export type SummaryResponse = {
 
 export type FAQResponse = {
   message?: string;
+  candidate?: FAQCandidateRecord;
 };
 
 export type ToolCallRecord = { id?: number; tool_name?: string; input_json?: unknown; output_json?: unknown; created_at?: number };
 export type QualityReviewRecord = { id?: number; conversation_id?: string; content?: string; result?: string; structured_result?: QualityStructuredResult; created_at?: number };
-export type FAQCandidateRecord = { id?: number; question?: string; answer?: string; score?: number; status?: string; created_at?: number };
+export type FAQCandidateRecord = {
+  id: number;
+  question: string;
+  answer: string;
+  score: number;
+  status: string;
+  created_at?: number;
+  reviewed_by?: string | null;
+};
+export type FAQReview = { action: "publish"; question: string; answer: string } | { action: "reject" };
 
 export type HealthResponse = {
   status?: string;
@@ -116,6 +126,7 @@ export type ResultCard = {
   type: string;
   title: string;
   status?: string;
+  refundId?: string;
   fields: Array<{ label: string; value: string }>;
   raw?: unknown;
 };

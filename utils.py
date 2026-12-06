@@ -36,6 +36,7 @@ def get_auth_header() -> dict:
 
 def get_handler(
     runnable_func: Callable[[RequestType], AsyncIterable[ResponseType]],
+    authorize: Callable[[Request, RequestType], None] | None = None,
 ):
     async def handler(
         http_request: Request,
@@ -45,6 +46,8 @@ def get_handler(
                 http_request=http_request,
                 req_cls=get_request_cls(inspect.signature(runnable_func)),
             )
+            if authorize is not None:
+                authorize(http_request, request)
             runner = get_runner(runnable_func)
             if request.stream:
                 generator = runner.astream(request)
@@ -52,6 +55,8 @@ def get_handler(
             else:
                 return await runner.arun(request)
 
+        except HTTPException:
+            raise
         except APIException as e:
             raise HTTPException(
                 status_code=e.http_code,

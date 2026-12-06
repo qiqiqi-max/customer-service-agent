@@ -6,16 +6,17 @@ import hashlib
 import os
 import time
 from pathlib import Path
-from typing import AsyncIterable, List, Optional, Union
+from typing import AsyncIterable, List, Literal, Optional, Union
 from uuid import uuid4
 
-import pandas as pd
 from volcenginesdkarkruntime import AsyncArk
 from agent_tools import build_openai_tools, build_tool_executor
 from audit_store import (
+    FAQReviewConflict,
     list_faq_candidates,
     list_quality_reviews,
     list_tool_calls,
+    review_faq_candidate,
     save_faq_candidate,
     save_quality_review,
 )
@@ -33,18 +34,23 @@ from conversation_store import (
 from data import rag
 from data.product import get_products
 from data.rag import retrieval_knowledge
-from data.refunds import RefundError, get_refund_request
-from business_services import get_business_service
+from data.refunds import RefundError
+from faq_privacy import redact_faq_text
+from business_services import BusinessServiceError, get_business_service
 from fastapi import Depends, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 from llm_provider import (
+    ModelProviderError,
     is_openai_compatible_provider,
     run_openai_compatible_chat,
     stream_openai_compatible_chat,
 )
+from model_connection import current_model_connection, provider_catalog, use_model_connection
 from proxy_config import normalize_proxy_exclusions
 from sdk_tool_trace import capture_sdk_tool_calls
+from staff_access import StaffPrincipal, key_digest, parse_staff_access, require_account_access
 from mock_agent import make_mock_chat_response, stream_mock_response
 from next_question import next_question_chat
 from observability import configure_observability, elapsed_ms, log_event, monotonic
@@ -72,6 +78,8 @@ from arkitect.types.llm.model import (
     BotUsage,
 )
 from arkitect.utils.context import (
+    get_headers,
+    set_headers,
     set_resource_id,
     set_resource_type,
 )
@@ -113,7 +121,7 @@ async def custom_support_chat(
         message_count=len(request.messages),
     )
 
-    if mock_mode:
+    if mock_mode and current_model_connection() is None:
         started = monotonic()
         response = await make_mock_chat_response(request)
         log_event(
@@ -364,6 +372,13 @@ class FAQRequest(BaseModel):
     conversation_id: Optional[str] = Field(None, max_length=100)
 
 
+class FAQReviewRequest(BaseModel):
+    account_id: str = Field(..., min_length=1, max_length=100)
+    action: Literal["publish", "reject"]
+    question: str | None = Field(None, min_length=1, max_length=100)
+    answer: str | None = Field(None, min_length=1, max_length=500)
+
+
 class BusinessChatMessage(BaseModel):
     role: str = Field(..., pattern="^(user|assistant|system|tool)$")
     content: str = Field(..., max_length=4000)
@@ -399,11 +414,28 @@ class RefundActionRequest(BaseModel):
 async def require_api_key(
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
     authorization: Optional[str] = Header(default=None),
-):
-    if not api_keys:
+    request: Request = None,
+) -> StaffPrincipal | None:
+    token = _request_token(x_api_key, authorization)
+    staff_access = getattr(request.app.state, "staff_access", None) if request is not None else None
+    if staff_access is not None:
+        staff = staff_access.get(key_digest(token)) if token else None
+        if staff is None:
+            raise _unauthorized()
+        request.state.staff = staff
+        # Arkitect can reuse incoming headers for model requests.
+        private_headers = {b"x-api-key"}
+        bearer = _bearer_token(authorization)
+        if bearer and key_digest(bearer) in staff_access:
+            private_headers.add(b"authorization")
+        set_headers(Headers(raw=[
+            (name, value) for name, value in get_headers().raw if name not in private_headers
+        ]))
+        return staff
+
+    if not api_keys and not refund_approver_keys:
         return
 
-    token = _request_token(x_api_key, authorization)
     if token in api_keys or token in refund_approver_keys:
         return
 
@@ -413,13 +445,19 @@ async def require_api_key(
 async def require_refund_approver(
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
     authorization: Optional[str] = Header(default=None),
-) -> str:
+    staff: StaffPrincipal | None = Depends(require_api_key),
+) -> str | StaffPrincipal:
     """Approve, reject and execute need an approver key once any key is configured.
 
     With API_KEYS set but REFUND_APPROVER_KEYS empty, refund actions are denied
     rather than falling back to the general keys. Returns the actor recorded on
     the refund request: a key fingerprint, never the key itself.
     """
+    if isinstance(staff, StaffPrincipal):
+        if staff.can_approve_refunds:
+            return staff
+        raise _refund_approval_required()
+
     if not api_keys and not refund_approver_keys:
         return ANONYMOUS_ACTOR
 
@@ -427,14 +465,22 @@ async def require_refund_approver(
     if token in refund_approver_keys:
         return _key_fingerprint(token)
     if token in api_keys:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "RefundApproverRequired",
-                "message": "Refund approval requires a refund approver key.",
-            },
-        )
+        raise _refund_approval_required()
     raise _unauthorized()
+
+
+def _refund_approval_required() -> HTTPException:
+    return HTTPException(status_code=403, detail={
+        "code": "RefundApproverRequired",
+        "message": "Refund approval requires a refund approver key.",
+    })
+
+
+def _refund_actor(actor: str | StaffPrincipal, account_id: str) -> str:
+    if isinstance(actor, StaffPrincipal):
+        require_account_access(actor, account_id)
+        return actor.id
+    return actor
 
 
 ANONYMOUS_ACTOR = "anonymous"
@@ -497,8 +543,21 @@ async def workbench_page():
 AccountIdQuery = Query(..., min_length=1, max_length=100)
 
 
-async def conversations(
+async def scoped_account_query(
     account_id: str = AccountIdQuery,
+    staff: StaffPrincipal | None = Depends(require_api_key),
+) -> str:
+    require_account_access(staff, account_id)
+    return account_id
+
+
+def authorize_legacy_chat(http_request: Request, chat: ArkChatRequest) -> None:
+    metadata = chat.metadata or {}
+    require_account_access(getattr(http_request.state, "staff", None), metadata.get("account_id", "test"))
+
+
+async def conversations(
+    account_id: str = Depends(scoped_account_query),
     limit: int = 20,
     offset: int = 0,
 ):
@@ -512,7 +571,7 @@ async def conversations(
 
 async def conversation_detail(
     conversation_id: str,
-    account_id: str = AccountIdQuery,
+    account_id: str = Depends(scoped_account_query),
 ):
     conversation = await asyncio.to_thread(
         get_conversation,
@@ -532,7 +591,7 @@ async def conversation_detail(
 
 async def conversation_tool_calls(
     conversation_id: str,
-    account_id: str = AccountIdQuery,
+    account_id: str = Depends(scoped_account_query),
     limit: int = 100,
 ):
     return {
@@ -547,7 +606,7 @@ async def conversation_tool_calls(
 
 
 async def quality_reviews(
-    account_id: str = AccountIdQuery,
+    account_id: str = Depends(scoped_account_query),
     conversation_id: Optional[str] = None,
     limit: int = 50,
 ):
@@ -561,8 +620,13 @@ async def quality_reviews(
     }
 
 
-async def faq_candidates(account_id: str = AccountIdQuery, limit: int = 50):
+async def faq_candidates(
+    account_id: str = Depends(scoped_account_query),
+    limit: int = Query(50, ge=1, le=100),
+    staff: StaffPrincipal | None = Depends(require_api_key),
+):
     return {
+        "can_review": staff is None or staff.can_review_faq,
         "candidates": await asyncio.to_thread(
             list_faq_candidates,
             account_id=account_id,
@@ -571,8 +635,11 @@ async def faq_candidates(account_id: str = AccountIdQuery, limit: int = 50):
     }
 
 
-async def refund_detail(refund_id: str, account_id: str = AccountIdQuery):
-    result = await get_refund_request(account_id, refund_id)
+async def refund_detail(refund_id: str, account_id: str = Depends(scoped_account_query)):
+    try:
+        result = await get_business_service().get_refund(account_id, refund_id)
+    except BusinessServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     if not result:
         raise HTTPException(status_code=404, detail="Refund request not found")
     return result
@@ -581,10 +648,13 @@ async def refund_detail(refund_id: str, account_id: str = AccountIdQuery):
 async def approve_refund_request(
     refund_id: str,
     payload: RefundActionRequest,
-    actor: str = Depends(require_refund_approver),
+    actor: str | StaffPrincipal = Depends(require_refund_approver),
 ):
+    actor_id = _refund_actor(actor, payload.account_id)
     try:
-        return await get_business_service().approve_refund(payload.account_id, refund_id, actor)
+        return await get_business_service().approve_refund(payload.account_id, refund_id, actor_id)
+    except BusinessServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except RefundError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -592,10 +662,13 @@ async def approve_refund_request(
 async def reject_refund_request(
     refund_id: str,
     payload: RefundActionRequest,
-    actor: str = Depends(require_refund_approver),
+    actor: str | StaffPrincipal = Depends(require_refund_approver),
 ):
+    actor_id = _refund_actor(actor, payload.account_id)
     try:
-        return await get_business_service().reject_refund(payload.account_id, refund_id, actor)
+        return await get_business_service().reject_refund(payload.account_id, refund_id, actor_id)
+    except BusinessServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except RefundError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -603,10 +676,13 @@ async def reject_refund_request(
 async def execute_refund_request(
     refund_id: str,
     payload: RefundActionRequest,
-    actor: str = Depends(require_refund_approver),
+    actor: str | StaffPrincipal = Depends(require_refund_approver),
 ):
+    actor_id = _refund_actor(actor, payload.account_id)
     try:
-        return await get_business_service().execute_refund(payload.account_id, refund_id, actor)
+        return await get_business_service().execute_refund(payload.account_id, refund_id, actor_id)
+    except BusinessServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except RefundError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -650,7 +726,27 @@ async def api_products():
     return await list_products()
 
 
-async def api_chat(chat: BusinessChatRequest):
+async def api_model_providers():
+    return provider_catalog()
+
+
+async def api_test_model():
+    connection = current_model_connection()
+    if connection is None:
+        raise HTTPException(status_code=422, detail="请先填写要测试的模型配置。")
+    started = monotonic()
+    response = await run_openai_compatible_chat(
+        [ArkMessage(role="user", content="请只回复 OK，用于验证模型连接。")],
+        temperature=0,
+    )
+    if not _assistant_content(response).strip():
+        raise ModelProviderError("模型未返回回复，请检查所选模型是否支持对话。")
+    return {"status": "connected", "provider": connection.provider,
+            "model": connection.model, "latency_ms": elapsed_ms(started)}
+
+
+async def api_chat(chat: BusinessChatRequest, staff: StaffPrincipal | None = Depends(require_api_key)):
+    require_account_access(staff, chat.account_id)
     metadata = {
         "account_id": chat.account_id,
         "support_functions": chat.support_functions,
@@ -675,7 +771,9 @@ async def api_chat(chat: BusinessChatRequest):
     return _business_chat_response(response)
 
 
-async def api_save_faq(faq: FAQRequest):
+async def api_save_faq(faq: FAQRequest, staff: StaffPrincipal | None = Depends(require_api_key)):
+    require_account_access(staff, faq.account_id)
+    question, answer = faq.question, faq.answer
     if faq.conversation_id:
         conversation = await asyncio.to_thread(
             get_conversation,
@@ -684,32 +782,63 @@ async def api_save_faq(faq: FAQRequest):
         )
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
-        history = [
-            message for message in conversation.get("messages", [])
-            if message.get("role") in {"user", "assistant"}
-        ]
-        if len(history) >= 2:
-            faq.question = next(
-                (item["content"] for item in reversed(history[:-1]) if item["role"] == "user"),
-                faq.question,
-            )
-            faq.answer = next(
-                (item["content"] for item in reversed(history) if item["role"] == "assistant"),
-                faq.answer,
-            )
-    result = await save_faq(faq)
-    await asyncio.to_thread(
+        history = list(reversed(conversation.get("messages", [])))
+        answer_index = next((i for i, item in enumerate(history) if item["role"] == "assistant" and item["content"].strip()), None)
+        if answer_index is None:
+            raise HTTPException(status_code=422, detail="会话中没有已完成的问答。")
+        answer = history[answer_index]["content"]
+        question = next((item["content"] for item in history[answer_index + 1:] if item["role"] == "user" and item["content"].strip()), "")
+    question, answer = redact_faq_text(question)[:100], redact_faq_text(answer)[:500]
+    if not question or not answer:
+        raise HTTPException(status_code=422, detail="问题和答案不能为空。")
+    candidate = await asyncio.to_thread(
         save_faq_candidate,
         account_id=faq.account_id,
         conversation_id=faq.conversation_id,
-        question=faq.question,
-        answer=faq.answer,
+        question=question,
+        answer=answer,
         score=faq.score,
     )
-    return result
+    return {"message": "success", "candidate": candidate}
 
 
-async def api_quality_check(payload: QualityCheckRequest):
+async def api_review_faq(
+    candidate_id: int,
+    payload: FAQReviewRequest,
+    request: Request,
+    staff: StaffPrincipal | None = Depends(require_api_key),
+):
+    require_account_access(staff, payload.account_id)
+    if staff is not None:
+        if not staff.can_review_faq:
+            raise HTTPException(status_code=403, detail="当前客服没有 FAQ 审核权限。")
+        reviewer = staff.id
+    else:
+        token = _request_token(request.headers.get("X-API-Key"), request.headers.get("Authorization"))
+        reviewer = _key_fingerprint(token) if token and (api_keys or refund_approver_keys) else ANONYMOUS_ACTOR
+
+    publication = None
+    if payload.action == "publish":
+        question, answer = (payload.question or "").strip(), (payload.answer or "").strip()
+        if not question or not answer:
+            raise HTTPException(status_code=422, detail="请确认要发布的问题和答案。")
+        publication = (redact_faq_text(question), redact_faq_text(answer))
+        if publication != (question, answer):
+            raise HTTPException(status_code=422, detail="发布内容包含个人信息，请先脱敏。")
+    try:
+        candidate = await asyncio.to_thread(
+            review_faq_candidate, account_id=payload.account_id, candidate_id=candidate_id,
+            reviewer=reviewer, publication=publication,
+        )
+    except FAQReviewConflict as exc:
+        raise HTTPException(status_code=409, detail="该候选已审核，请刷新后查看。") from exc
+    if candidate is None:
+        raise HTTPException(status_code=404, detail="FAQ 候选不存在。")
+    return candidate
+
+
+async def api_quality_check(payload: QualityCheckRequest, staff: StaffPrincipal | None = Depends(require_api_key)):
+    require_account_access(staff, payload.account_id)
     review_content = payload.content
     if payload.conversation_id:
         conversation = await asyncio.to_thread(
@@ -919,28 +1048,6 @@ def _action_hit_count(action_detail: ActionDetail | None) -> int:
     return total
 
 
-async def save_faq(faq: FAQRequest):
-    columns_order = ["question", "answer", "score"]
-    try:
-        await asyncio.to_thread(
-            rag.save_faq,
-            pd.DataFrame(
-                [{"question": faq.question, "answer": faq.answer, "score": faq.score}],
-                columns=columns_order,
-            ),
-            faq.account_id,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "code": "SaveFaqError",
-                "message": str(exc),
-            },
-        )
-    return {"message": "success"}
-
-
 def configure_runtime() -> None:
     configure_observability()
     set_resource_type(os.getenv("RESOURCE_TYPE") or "")
@@ -949,6 +1056,7 @@ def configure_runtime() -> None:
 
 
 def create_server() -> BotServer:
+    staff_access = parse_staff_access(os.getenv("STAFF_ACCESS_JSON", ""))
     normalize_proxy_exclusions()
     server: BotServer = BotServer(
         runner=get_runner(custom_support_chat),
@@ -968,11 +1076,24 @@ def create_server() -> BotServer:
             ),
         },
     )
+    server.app.state.staff_access = staff_access
+    # BotServer installs its own unguarded chat routes during construction.
+    # Replace them before registering the authenticated application endpoints.
+    server.app.router.routes[:] = [
+        route for route in server.app.router.routes
+        if getattr(route, "path", None) not in server.endpoint_config
+    ]
     register_routes(server)
     return server
 
 
 def register_routes(server: BotServer) -> BotServer:
+    @server.app.exception_handler(ModelProviderError)
+    async def model_error_handler(request: Request, exc: ModelProviderError):
+        return JSONResponse(status_code=502, content={
+            "detail": {"code": "ModelProviderError", "message": str(exc)},
+        })
+
     @server.app.middleware("http")
     async def request_logging_middleware(request: Request, call_next):
         request_id = request.headers.get("X-Request-ID") or f"req_{uuid4().hex}"
@@ -1006,11 +1127,20 @@ def register_routes(server: BotServer) -> BotServer:
         return response
 
     business_api_dependencies = [Depends(require_api_key)]
+    model_api_dependencies = [*business_api_dependencies, Depends(use_model_connection)]
+    server.app.add_api_route(
+        "/api/llm/providers", api_model_providers, methods=["GET"],
+        dependencies=business_api_dependencies,
+    )
+    server.app.add_api_route(
+        "/api/llm/test", api_test_model, methods=["POST"],
+        dependencies=model_api_dependencies,
+    )
     server.app.add_api_route(
         "/api/v3/bots/chat/completions",
-        get_handler(custom_support_chat),
+        get_handler(custom_support_chat, authorize=authorize_legacy_chat),
         methods=["POST"],
-        dependencies=business_api_dependencies,
+        dependencies=model_api_dependencies,
     )
     server.app.add_api_route("/", redirect_to_workbench, methods=["GET"])
     server.app.add_api_route("/demo", redirect_to_workbench, methods=["GET"])
@@ -1040,7 +1170,7 @@ def register_routes(server: BotServer) -> BotServer:
         "/api/chat",
         api_chat,
         methods=["POST"],
-        dependencies=business_api_dependencies,
+        dependencies=model_api_dependencies,
     )
     server.app.add_api_route(
         "/api/faqs",
@@ -1052,13 +1182,13 @@ def register_routes(server: BotServer) -> BotServer:
         "/api/quality-check",
         api_quality_check,
         methods=["POST"],
-        dependencies=business_api_dependencies,
+        dependencies=model_api_dependencies,
     )
     server.app.add_api_route(
         "/api/summary",
         api_summary,
         methods=["POST"],
-        dependencies=business_api_dependencies,
+        dependencies=model_api_dependencies,
     )
     server.app.add_api_route(
         "/api/conversations",
@@ -1091,6 +1221,11 @@ def register_routes(server: BotServer) -> BotServer:
         dependencies=business_api_dependencies,
     )
     server.app.add_api_route(
+        "/api/faq-candidates/{candidate_id}/review",
+        api_review_faq,
+        methods=["POST"],
+    )
+    server.app.add_api_route(
         "/api/refunds/{refund_id}",
         refund_detail,
         methods=["GET"],
@@ -1115,7 +1250,7 @@ def register_routes(server: BotServer) -> BotServer:
     )
     server.app.add_api_route(
         "/api/v3/bots/chat/completions/save_faq",
-        save_faq,
+        api_save_faq,
         methods=["POST"],
         dependencies=business_api_dependencies,
     )
@@ -1123,33 +1258,33 @@ def register_routes(server: BotServer) -> BotServer:
         "/api/v3/bots/chat/completions/summary",
         get_handler(summary_chat),
         methods=["POST"],
-        dependencies=business_api_dependencies,
+        dependencies=model_api_dependencies,
     )
     server.app.add_api_route(
         "/api/v3/bots/chat/completions/quality_inspection",
         get_handler(quality_inspection_chat),
         methods=["POST"],
-        dependencies=business_api_dependencies,
+        dependencies=model_api_dependencies,
     )
     server.app.add_api_route(
         "/api/v3/bots/chat/completions/next_question",
         get_handler(next_question_chat),
         methods=["POST"],
-        dependencies=business_api_dependencies,
+        dependencies=model_api_dependencies,
     )
     return server
 
 
 def run_server() -> None:
     configure_runtime()
-    if not api_keys and not refund_approver_keys:
+    server = create_server()
+    if server.app.state.staff_access is None and not api_keys and not refund_approver_keys:
         log_event(
             "auth.disabled",
             level="warning",
             message="API_KEYS and REFUND_APPROVER_KEYS are empty; business and refund approval endpoints are unauthenticated.",
         )
     migrate_database()
-    server = create_server()
     port = os.getenv("_FAAS_RUNTIME_PORT")
     server.run(app=server.app, port=int(port) if port else 8080, host="0.0.0.0")
 

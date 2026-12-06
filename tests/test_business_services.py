@@ -8,6 +8,7 @@ from business_services import (
     reset_business_service,
 )
 from data.refunds import RefundError, RefundStatus
+from tests.fixtures import seed_demo_account
 
 
 class TestLocalDatabaseBusinessDataService(unittest.IsolatedAsyncioTestCase):
@@ -15,6 +16,7 @@ class TestLocalDatabaseBusinessDataService(unittest.IsolatedAsyncioTestCase):
         reset_business_service()
         self.service = LocalDatabaseBusinessDataService()
         self.account_id = f"svc_{uuid4().hex}"
+        seed_demo_account(self.account_id)
 
     async def test_refund_requires_manual_approval_before_execution(self):
         orders = await self.service.get_all_orders(self.account_id)
@@ -93,6 +95,33 @@ class TestLocalDatabaseBusinessDataService(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertIn("not been shipped", tracking)
+
+    async def test_tracking_number_requires_order_ownership(self):
+        orders = await self.service.get_all_orders(self.account_id)
+        number = next(item["tracking_number"] for item in orders if item.get("tracking_number"))
+        own = await self.service.get_tracking(self.account_id, tracking_number=number)
+        foreign = await self.service.get_tracking("another_account", tracking_number=number)
+        unknown = await self.service.get_tracking(self.account_id, tracking_number="does-not-exist")
+        self.assertGreater(len(own["events"]), 0)
+        self.assertEqual(foreign, "Order information not found")
+        self.assertEqual(unknown, foreign)
+
+    async def test_tracking_number_enforces_order_status(self):
+        from data.orders import OrderStatus, update_order_status
+
+        orders = await self.service.get_all_orders(self.account_id)
+        order = next(item for item in orders if item.get("tracking_number"))
+        for status, message in (
+            (OrderStatus.REFUNDED, "refunded"),
+            (OrderStatus.PENDING, "not been shipped"),
+        ):
+            with self.subTest(status=status):
+                await update_order_status(self.account_id, order["order_id"], status)
+                result = await self.service.get_tracking(
+                    self.account_id, tracking_number=order["tracking_number"],
+                )
+                self.assertIsInstance(result, str)
+                self.assertIn(message, result)
 
 
 class TestBusinessServiceFactory(unittest.TestCase):

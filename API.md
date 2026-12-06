@@ -15,6 +15,40 @@ If port 8080 is occupied, set `_FAAS_RUNTIME_PORT` before starting the service.
 
 ## Switch LLM Provider
 
+### Configure a model from the workbench
+
+In **接入配置 → 大模型接入**, select Volcengine, DeepSeek or Zhipu, enter
+the provider's API Key and an available model/access-point ID, then choose
+**保存并使用**. The configuration applies immediately to subsequent chat,
+summary and quality calls in this browser tab. **测试连接** makes a real, short
+model request and reports success or a safe provider error; testing does not
+save the draft. A small provider charge may apply.
+
+Page credentials live in `sessionStorage`. **恢复服务端配置** removes the page
+override; closing the tab also discards it. Existing process/environment
+settings remain the fallback and are never rewritten by this feature.
+
+The API exposes:
+
+- `GET /api/llm/providers`: supported providers and suggested model IDs, without server keys.
+- `POST /api/llm/test`: test explicit page credentials; returns `status`, `provider`, `model`, `latency_ms`.
+
+The probe, chat, summary, quality and corresponding legacy model routes accept
+all three headers together: `X-LLM-Provider`, `X-LLM-Model`, `X-LLM-API-Key`.
+The provider is one of `volcengine`, `deepseek`, `zhipu`; only fixed official
+provider URLs are used. Partial/invalid settings return `422`, and provider
+failures return `502` with sanitized messages. Explicit page configuration also
+overrides mock responses. Missing model headers retain the server fallback.
+
+Model credentials are scoped to each request and are not placed in conversation
+metadata. They do not replace the independent `X-API-Key` backend access key or
+refund approver key. Those inputs are under **高级设置：后台访问权限**. The frontend
+attaches model credentials only to model requests, not product, conversation,
+FAQ-save or refund endpoints. Dify and business-provider configuration remains
+server-managed.
+
+### Server defaults
+
 The backend supports three modes:
 
 ```env
@@ -112,6 +146,10 @@ REFUND_APPROVER_KEYS=key_for_refund_reviewer
 
 Approver keys are also accepted on the other business endpoints, so a reviewer
 can read conversations and refund details with the same key.
+Configuring only `REFUND_APPROVER_KEYS` also enables authentication on every
+business endpoint. Anonymous and invalid-key requests return `401`.
+The legacy chat endpoint uses the same authentication as `/api/chat` and accepts
+only `POST` requests (including when `stream` is true).
 
 Each action records who performed it in `approved_by`, `rejected_by`, or
 `executed_by` (a failed execution also sets `executed_by`). The value is a key
@@ -148,13 +186,45 @@ DIFY_SCORE_THRESHOLD=0
 ```
 
 `DIFY_DATASET_ID` is used for product knowledge retrieval. `DIFY_FAQ_DATASET_ID`
-is used for FAQ retrieval and FAQ saving. If you only have one Dify dataset, set
+is used for FAQ retrieval. If you only have one Dify dataset, set
 both variables to the same dataset ID.
+
+### Dify document ownership
+
+Create string metadata fields named `account_id` and `visibility` on the FAQ
+dataset. The direct Dify import helper creates missing fields and assigns `account_id` to the
+request's account and `visibility=private`. A save fails if metadata cannot be
+assigned; an unlabelled document cannot enter FAQ retrieval.
+
+For existing documents, set metadata in Dify before enabling them:
+
+- Private FAQ: `account_id` must exactly match the requesting account.
+- Shared FAQ or policy: set `visibility=public` and remove the `account_id`
+  metadata field from that document. A foreign, empty, null or conflicting owner
+  is never overridden by public visibility.
+- File names and `account_id:` lines inside document text are not trusted ownership.
+
+FAQ retrieval sends metadata conditions inside `retrieval_model` and checks
+returned document metadata again before including chunks in prompts or responses.
+Unlabelled FAQ documents are excluded. If both dataset IDs are the same, retrieval
+runs once using this strict policy. A separate product dataset is treated as
+shared catalog content when ownership/visibility metadata is absent; it must not
+contain unlabelled private documents. Documents with an explicit foreign owner
+are excluded from either dataset. Empty account scope returns no knowledge.
 
 ## Business Data
 
 Order lookup, logistics lookup, and refund handling now read from MySQL by
-default. To connect a real business system later, expose an HTTP API and set:
+default. In production mode, initialization and order reads never create demo
+data. `MOCK_MODE=True` or `BUSINESS_DATA_PROVIDER=mock` explicitly enables runtime
+demo seeding; use a separate demo database. The `tools.seed_mysql_data` CLI is an
+explicit operation for populating demo data regardless of the runtime mode.
+
+Tracking lookup by order ID or tracking number must resolve an order owned by
+the requested account. Unknown and foreign tracking numbers return the same
+not-found result; pending/refunded order restrictions apply to both forms.
+
+To connect a real business system, expose an HTTP API and set:
 
 ```env
 BUSINESS_DATA_PROVIDER=http
@@ -171,6 +241,10 @@ GET /orders/{order_id}?account_id=100000
 GET /orders?account_id=100000&product=product_name
 GET /tracking?account_id=100000&order_id=order_id&tracking_number=tracking_number
 POST /refunds
+GET /refunds/{refund_id}?account_id=100000
+POST /refunds/{refund_id}/approve?account_id=100000
+POST /refunds/{refund_id}/reject?account_id=100000
+POST /refunds/{refund_id}/execute?account_id=100000
 ```
 
 `POST /refunds` receives:
@@ -185,6 +259,10 @@ POST /refunds
 
 The adapter sends `Authorization: Bearer BUSINESS_API_KEY` when
 `BUSINESS_API_KEY` is configured.
+Refund detail, approval, rejection and execution all use this same provider.
+Action requests also forward `X-Refund-Actor`. Remote `404` and `409` responses
+remain not-found and conflict responses; transport failures and other upstream
+errors return `502`. Upstream error bodies are not exposed or copied into logs.
 
 ## Observability
 
@@ -358,6 +436,31 @@ Response:
 }
 ```
 
+### Staff Access
+
+Set `STAFF_ACCESS_JSON` to a nonempty JSON array to enable individual credentials.
+The service accepts these credentials through `X-API-Key` or `Authorization: Bearer …`.
+Each entry grants access to the exact account IDs listed in `accounts`. The two
+optional permission flags default to `false`.
+
+```json
+[
+  {
+    "id": "staff-42",
+    "api_key": "replace-with-a-unique-random-key",
+    "accounts": ["100000", "100001"],
+    "can_approve_refunds": true,
+    "can_review_faq": true
+  }
+]
+```
+
+In this mode, individual credentials replace `API_KEYS` and
+`REFUND_APPROVER_KEYS`. A valid staff key outside its customer scope receives
+`403 AccountAccessDenied`. An approver enters their staff key in the workbench
+approval key field. The backend records the staff ID in refund audit fields.
+The legacy chat API scopes access using `metadata.account_id`.
+
 ### Save FAQ
 
 ```http
@@ -379,9 +482,44 @@ Response:
 
 ```json
 {
-  "message": "success"
+  "message": "success",
+  "candidate": {
+    "id": 42,
+    "account_id": "100000",
+    "question": "How do I install it?",
+    "answer": "Follow the installation guide.",
+    "score": 5,
+    "status": "pending_review"
+  }
 }
 ```
+
+The API redacts common identifiers and saves a candidate for human review. When
+`conversation_id` is supplied, it uses the last completed exchange from that
+account's stored conversation.
+
+### Review FAQ
+
+Use `GET /api/faq-candidates?account_id=100000` to list candidates and check the
+caller's `can_review` flag. Review a candidate with
+`POST /api/faq-candidates/{candidate_id}/review` and an account-scoped staff
+key with `can_review_faq`.
+
+```json
+{
+  "account_id": "100000",
+  "action": "publish",
+  "question": "How do I install it?",
+  "answer": "Follow the installation guide."
+}
+```
+
+For rejection, send `action: "reject"` with the account ID. The response is
+the updated candidate. Publication writes the reviewed FAQ to MySQL in the
+same transaction as the decision. With Dify enabled, retrieval combines
+matching reviewed FAQs with Dify results. Existing Dify documents keep
+their ownership metadata. Existing published FAQ entries retain their current
+retrieval status. The review queue applies to new submissions.
 
 ### Quality Check
 
@@ -662,5 +800,4 @@ Request:
 }
 ```
 
-FAQ data is saved to MySQL by default.
-If `KNOWLEDGE_PROVIDER=dify`, FAQ data can also be synchronized to Dify.
+This endpoint submits a candidate to the same review queue as `POST /api/faqs`.

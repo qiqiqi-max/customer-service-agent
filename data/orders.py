@@ -9,7 +9,8 @@ from typing import Dict, List, Optional
 
 from sqlalchemy import delete, insert, select, update
 
-from database import get_engine, in_thread, init_db, orders as orders_table, tracking_events
+import config
+from database import account_id_matches, get_engine, in_thread, init_db, orders as orders_table, tracking_events
 from config import language
 from seed_data import build_demo_order_rows, build_demo_tracking_rows
 
@@ -49,8 +50,21 @@ def get_order(account_id: str, order_id: str) -> Optional[Dict[str, str]]:
     _ensure_account_seeded(account_id)
     with get_engine().connect() as conn:
         row = conn.execute(
-            select(orders_table).where(orders_table.c.account_id == account_id).where(
+            select(orders_table).where(account_id_matches(orders_table.c.account_id, account_id)).where(
                 orders_table.c.order_id == order_id
+            )
+        ).mappings().first()
+    return _row_to_order(row) if row else None
+
+
+@in_thread
+def get_order_by_tracking_number(account_id: str, tracking_number: str) -> Optional[Dict[str, str]]:
+    init_db()
+    with get_engine().connect() as conn:
+        row = conn.execute(
+            select(orders_table).where(
+                account_id_matches(orders_table.c.account_id, account_id),
+                orders_table.c.tracking_number == tracking_number,
             )
         ).mappings().first()
     return _row_to_order(row) if row else None
@@ -63,7 +77,7 @@ def get_orders_by_product(account_id: str, product: str) -> List[Dict[str, str]]
     with get_engine().connect() as conn:
         rows = conn.execute(
             select(orders_table)
-            .where(orders_table.c.account_id == account_id)
+            .where(account_id_matches(orders_table.c.account_id, account_id))
             .where(orders_table.c.product_name == product)
             .order_by(orders_table.c.created_at.asc())
         ).mappings().all()
@@ -77,7 +91,7 @@ def get_all_orders(account_id: str) -> List[Dict[str, str]]:
     with get_engine().connect() as conn:
         rows = conn.execute(
             select(orders_table)
-            .where(orders_table.c.account_id == account_id)
+            .where(account_id_matches(orders_table.c.account_id, account_id))
             .order_by(orders_table.c.created_at.asc())
         ).mappings().all()
     return [_row_to_order(row) for row in rows]
@@ -93,7 +107,7 @@ def update_order_status(
     with get_engine().begin() as conn:
         result = conn.execute(
             update(orders_table)
-            .where(orders_table.c.account_id == account_id)
+            .where(account_id_matches(orders_table.c.account_id, account_id))
             .where(orders_table.c.order_id == order_id)
             .values(status=status.value, reason=reason, updated_at=now)
         )
@@ -107,9 +121,11 @@ def _row_to_order(row: dict) -> Dict[str, str]:
 
 
 def _ensure_account_seeded(account_id: str) -> None:
+    if not (config.mock_mode or config.business_data_provider == "mock"):
+        return
     with get_engine().connect() as conn:
         existing = conn.execute(
-            select(orders_table.c.order_id).where(orders_table.c.account_id == account_id)
+            select(orders_table.c.order_id).where(account_id_matches(orders_table.c.account_id, account_id))
         ).first()
     if existing:
         return

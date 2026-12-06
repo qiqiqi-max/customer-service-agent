@@ -119,7 +119,7 @@ class TestDatabasePersistence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             first_path = str(Path(tmp_dir) / "first.sqlite3")
             second_path = str(Path(tmp_dir) / "second.sqlite3")
-            with patch("database.ensure_seed_data") as seed:
+            with patch("database.ensure_seed_data") as seed, patch("config.mock_mode", True):
                 with patch("conversation_store.config.conversation_db_path", first_path):
                     init_db()
                     init_db()

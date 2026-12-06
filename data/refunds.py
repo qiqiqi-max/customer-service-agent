@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from sqlalchemy import insert, select, update
 
-from database import get_engine, in_thread, init_db, orders, refund_requests
+from database import account_id_matches, get_engine, in_thread, init_db, orders, refund_requests
 from data.orders import OrderStatus
 
 
@@ -43,7 +43,7 @@ def _get_request(conn, refund_id: str, account_id: str) -> dict[str, Any] | None
     row = conn.execute(
         select(refund_requests).where(
             refund_requests.c.id == refund_id,
-            refund_requests.c.account_id == account_id,
+            account_id_matches(refund_requests.c.account_id, account_id),
         )
     ).mappings().first()
     return _row_to_dict(row) if row else None
@@ -61,7 +61,7 @@ def create_refund_request(
         order = conn.execute(
             select(orders)
             .where(
-                orders.c.account_id == account_id,
+                account_id_matches(orders.c.account_id, account_id),
                 orders.c.order_id == order_id,
             )
             .with_for_update()
@@ -74,7 +74,7 @@ def create_refund_request(
         existing = conn.execute(
             select(refund_requests)
             .where(
-                refund_requests.c.account_id == account_id,
+                account_id_matches(refund_requests.c.account_id, account_id),
                 refund_requests.c.order_id == order_id,
                 refund_requests.c.status.in_(ACTIVE_STATUSES),
             )
@@ -137,7 +137,7 @@ def execute_refund(account_id: str, refund_id: str, actor: str | None = None) ->
                 select(refund_requests)
                 .where(
                     refund_requests.c.id == refund_id,
-                    refund_requests.c.account_id == account_id,
+                    account_id_matches(refund_requests.c.account_id, account_id),
                 )
                 .with_for_update()
             ).mappings().first()
@@ -150,7 +150,7 @@ def execute_refund(account_id: str, refund_id: str, actor: str | None = None) ->
             order = conn.execute(
                 select(orders)
                 .where(
-                    orders.c.account_id == account_id,
+                    account_id_matches(orders.c.account_id, account_id),
                     orders.c.order_id == request["order_id"],
                 )
                 .with_for_update()
@@ -163,7 +163,7 @@ def execute_refund(account_id: str, refund_id: str, actor: str | None = None) ->
             conn.execute(
                 update(orders)
                 .where(
-                    orders.c.account_id == account_id,
+                    account_id_matches(orders.c.account_id, account_id),
                     orders.c.order_id == request["order_id"],
                 )
                 .values(
@@ -176,7 +176,7 @@ def execute_refund(account_id: str, refund_id: str, actor: str | None = None) ->
                 update(refund_requests)
                 .where(
                     refund_requests.c.id == refund_id,
-                    refund_requests.c.account_id == account_id,
+                    account_id_matches(refund_requests.c.account_id, account_id),
                     refund_requests.c.status == RefundStatus.APPROVED.value,
                 )
                 .values(
@@ -201,7 +201,7 @@ def execute_refund(account_id: str, refund_id: str, actor: str | None = None) ->
                 update(refund_requests)
                 .where(
                     refund_requests.c.id == refund_id,
-                    refund_requests.c.account_id == account_id,
+                    account_id_matches(refund_requests.c.account_id, account_id),
                     refund_requests.c.status == RefundStatus.APPROVED.value,
                 )
                 .values(
@@ -235,7 +235,7 @@ def _transition_refund(
             select(refund_requests)
             .where(
                 refund_requests.c.id == refund_id,
-                refund_requests.c.account_id == account_id,
+                account_id_matches(refund_requests.c.account_id, account_id),
             )
             .with_for_update()
         ).mappings().first()
@@ -249,7 +249,7 @@ def _transition_refund(
             update(refund_requests)
             .where(
                 refund_requests.c.id == refund_id,
-                refund_requests.c.account_id == account_id,
+                account_id_matches(refund_requests.c.account_id, account_id),
                 refund_requests.c.status == from_status,
             )
             .values(status=to_status, updated_at=now, **changes)

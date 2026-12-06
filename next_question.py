@@ -13,6 +13,7 @@ from typing import AsyncIterable
 
 from config import endpoint_id, language, mock_mode
 from llm_provider import is_openai_compatible_provider, run_openai_compatible_chat
+from model_connection import current_model_connection
 from mock_agent import make_mock_next_question_response
 from utils import get_auth_header, merge_msgs
 
@@ -30,7 +31,7 @@ async def next_question_chat(request: ArkChatRequest) -> AsyncIterable[Response]
     """
     Summarize the conversation between customer service and customer.
     """
-    if mock_mode:
+    if mock_mode and current_model_connection() is None:
         yield make_mock_next_question_response(request)
         return
 

@@ -7,7 +7,7 @@ from sqlalchemy import case, desc, func, insert, select, update
 
 import config
 from arkitect.types.llm.model import ArkChatRequest, ArkChatResponse
-from database import conversations, get_engine, init_db, messages, tool_calls
+from database import account_id_matches, conversations, get_engine, init_db, messages, tool_calls
 
 
 class ConversationAccessError(Exception):
@@ -133,11 +133,11 @@ def list_conversations(limit: int = 50, account_id: str | None = None, offset: i
         .limit(limit)
     )
     if account_id:
-        query = query.where(conversations.c.account_id == account_id)
+        query = query.where(account_id_matches(conversations.c.account_id, account_id))
 
     count_query = select(func.count()).select_from(conversations)
     if account_id:
-        count_query = count_query.where(conversations.c.account_id == account_id)
+        count_query = count_query.where(account_id_matches(conversations.c.account_id, account_id))
     with get_engine().connect() as conn:
         rows = conn.execute(query).mappings().all()
         total = conn.execute(count_query).scalar_one()
@@ -157,7 +157,7 @@ def get_conversation(
         conversations.c.updated_at,
     ).where(conversations.c.id == conversation_id)
     if account_id:
-        query = query.where(conversations.c.account_id == account_id)
+        query = query.where(account_id_matches(conversations.c.account_id, account_id))
 
     with get_engine().connect() as conn:
         conversation = conn.execute(query).mappings().first()

@@ -4,35 +4,48 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
+  min-height: 36px;
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .btn:hover:not(:disabled) {
-  border-color: var(--line-strong);
-  background: var(--surface-2);
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary-hover);
 }
 
 .btn:disabled {
-  opacity: 0.55;
+  border-color: var(--line);
+  background: var(--surface-3);
+  color: var(--muted);
+  opacity: 1;
 }
 
 .btn.primary {
   border-color: var(--primary);
   background: var(--primary);
-  color: #ffffff;
+  color: var(--surface);
+  box-shadow: 0 2px 5px var(--primary-ring);
 }
 
 .btn.primary:hover:not(:disabled) {
   border-color: var(--primary-hover);
   background: var(--primary-hover);
+  color: var(--surface);
+}
+
+.btn.primary:disabled {
+  border-color: var(--surface-3);
+  background: var(--surface-3);
+  color: var(--muted);
+  box-shadow: none;
 }
 
 .btn.ghost {
@@ -47,9 +60,9 @@
 }
 
 .btn.is-active {
-  border-color: var(--primary);
+  border-color: var(--primary-border);
   background: var(--primary-soft);
-  color: var(--primary);
+  color: var(--primary-hover);
 }
 
 .btn.sm {
@@ -67,11 +80,12 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-2);
+  transition: background 0.15s, color 0.15s;
 }
 
 .icon-btn:hover {
-  background: var(--surface-3);
-  color: var(--ink);
+  background: var(--primary-soft);
+  color: var(--primary-hover);
 }
 
 /* Panels */
@@ -89,11 +103,12 @@
   gap: 12px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--line);
+  border-radius: var(--radius) var(--radius) 0 0;
 }
 
 .panel-head h2 {
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .panel-head p {
@@ -144,17 +159,17 @@
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--surface-3);
   color: var(--ink-2);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1;
 }
 
 .badge.accent {
   background: var(--primary);
-  color: #ffffff;
+  color: var(--surface);
 }
 
 .status-dot {
@@ -190,6 +205,7 @@
   padding: 18px 12px;
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius-sm);
+  background: var(--surface-2);
   color: var(--muted);
   font-size: 13px;
   text-align: center;
@@ -204,7 +220,7 @@
   padding: 10px 16px;
   border-radius: var(--radius-sm);
   background: var(--ink);
-  color: #ffffff;
+  color: var(--surface);
   font-size: 13px;
   box-shadow: var(--shadow-lg);
   transform: translateX(-50%);

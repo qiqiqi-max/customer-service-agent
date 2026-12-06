@@ -1,0 +1,114 @@
+"""Database integration checks using an empty, dedicated MySQL csa_test schema."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config as AlembicConfig
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
+
+import config
+import main
+from conversation_store import ensure_conversation
+from data.orders import get_all_orders
+from data.refunds import RefundError, approve_refund, create_refund_request, execute_refund
+from database import dispose_engines
+from tests.fixtures import seed_demo_account
+
+
+@pytest.fixture(scope="module")
+def mysql():
+    url = os.getenv("TEST_MYSQL_URL")
+    if not url:
+        pytest.skip("set TEST_MYSQL_URL to run the real MySQL tests")
+    parsed = make_url(url)
+    if parsed.get_backend_name() != "mysql" or parsed.database != "csa_test":
+        pytest.fail("TEST_MYSQL_URL must identify the dedicated MySQL csa_test database.")
+    engine = create_engine(parsed)
+    migrations = AlembicConfig()
+    migrations.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(config, "database_url", url)
+        monkeypatch.setattr(config, "mock_mode", False)
+        monkeypatch.setattr(config, "business_data_provider", "mysql")
+        dispose_engines()
+        try:
+            tables = set(inspect(engine).get_table_names())
+            if tables - {"alembic_version"}:
+                pytest.fail("TEST_MYSQL_URL must point to an empty schema.")
+            with engine.connect() as conn:
+                if "alembic_version" in tables and conn.scalar(text("SELECT count(*) FROM alembic_version")):
+                    pytest.fail("TEST_MYSQL_URL must point to an unmigrated schema.")
+            command.upgrade(migrations, "head")
+            yield engine, migrations
+            command.downgrade(migrations, "base")
+        finally:
+            dispose_engines()
+            engine.dispose()
+
+
+def test_mysql_migration_preserves_existing_faq_candidates(mysql):
+    engine, migrations = mysql
+    command.downgrade(migrations, "0005_refund_actors")
+    assert "reviewed_by" not in {column["name"] for column in inspect(engine).get_columns("faq_candidates")}
+    with engine.begin() as conn:
+        candidate_id = conn.execute(text("""
+            INSERT INTO faq_candidates (account_id,question,answer,score,status,created_at)
+            VALUES ('integration-customer','legacy question','legacy answer',5,'approved',1)
+        """)).lastrowid
+    command.upgrade(migrations, "head")
+    with engine.connect() as conn:
+        row = conn.execute(text("""
+            SELECT status, answer, reviewed_by FROM faq_candidates WHERE id = :id
+        """), {"id": candidate_id}).one()
+    assert tuple(row) == ("approved", "legacy answer", None)
+    assert any(fk["referred_table"] == "conversations" for fk in inspect(engine).get_foreign_keys("faq_candidates"))
+
+
+def test_mysql_concurrent_refund_requests_and_execution(mysql):
+    account = "integration-refund"
+    seed_demo_account(account)
+
+    async def refund_workflow():
+        orders = await get_all_orders(account)
+        order = next(item for item in orders if item.get("tracking_number"))
+        requests = await asyncio.gather(
+            create_refund_request(account, order["order_id"]),
+            create_refund_request(account, order["order_id"]),
+        )
+        refund_id = requests[0]["id"]
+        assert requests[1]["id"] == refund_id
+        await approve_refund(account, refund_id, "integration-reviewer")
+        attempts = await asyncio.gather(
+            execute_refund(account, refund_id, "integration-executor"),
+            execute_refund(account, refund_id, "integration-executor"),
+            return_exceptions=True,
+        )
+        successes = [attempt for attempt in attempts if isinstance(attempt, dict)]
+        assert len(successes) == 1
+        assert successes[0]["status"] == "executed"
+        assert sum(isinstance(attempt, RefundError) for attempt in attempts) == 1
+        updated = next(item for item in await get_all_orders(account) if item["order_id"] == order["order_id"])
+        assert updated["status"] == "已退款"
+
+    asyncio.run(refund_workflow())
+
+
+def test_mysql_staff_scope_distinguishes_customer_ids_with_different_case(mysql, monkeypatch):
+    own = ensure_conversation(None, "integration-Scope")
+    foreign = ensure_conversation(None, "integration-scope")
+    monkeypatch.setenv("STAFF_ACCESS_JSON", json.dumps([
+        {"id": "integration-agent", "api_key": "integration-agent-key", "accounts": ["integration-Scope"]}
+    ]))
+    with TestClient(main.create_server().app) as client:
+        headers = {"X-API-Key": "integration-agent-key"}
+        response = client.get("/api/conversations", params={"account_id": "integration-Scope"}, headers=headers)
+        assert response.status_code == 200
+        assert [row["id"] for row in response.json()["conversations"]] == [own]
+        response = client.get(f"/api/conversations/{foreign}", params={"account_id": "integration-Scope"}, headers=headers)
+        assert response.status_code == 404

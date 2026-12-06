@@ -1,5 +1,5 @@
 import { FUNCTION_LABELS } from "../data/workbench";
-import type { BotUsage, ChatMessage, ExecutionRecord, ResultCard } from "../types";
+import type { BotUsage, ChatMessage, ExecutionRecord, RefundRecord, ResultCard } from "../types";
 
 export function botUsageToInsights(botUsage?: BotUsage | null): {
   executions: ExecutionRecord[];
@@ -28,11 +28,11 @@ export function botUsageToInsights(botUsage?: BotUsage | null): {
 
 export function collectInsights(messages: ChatMessage[]) {
   return messages.reduce(
-    (acc, message) => {
+    (acc, message, index) => {
       const usage = message.metadata?.bot_usage as BotUsage | undefined;
       const insights = botUsageToInsights(usage);
       acc.executions.push(...insights.executions);
-      acc.results.push(...insights.results);
+      acc.results.push(...insights.results.map(card => ({ ...card, id: `${index}-${card.id}` })));
       return acc;
     },
     { executions: [] as ExecutionRecord[], results: [] as ResultCard[] }
@@ -41,6 +41,9 @@ export function collectInsights(messages: ChatMessage[]) {
 
 export function normalizeResult(toolName: string, output: unknown, id: string): ResultCard {
   const value = Array.isArray(output) ? output[0] : output;
+  const refund = toolName === "order_refund" && value && typeof value === "object"
+    ? value as RefundRecord
+    : undefined;
   const fields =
     value && typeof value === "object"
       ? Object.entries(value as Record<string, unknown>)
@@ -52,11 +55,18 @@ export function normalizeResult(toolName: string, output: unknown, id: string): 
     id: `${toolName}-${id}`,
     type: FUNCTION_LABELS.get(toolName) || toolName,
     title: inferTitle(toolName, value),
-    status: value && typeof value === "object" && toolName === "order_refund"
-      ? String((value as Record<string, unknown>).status || "") || undefined
-      : undefined,
+    status: refund?.status,
+    refundId: refund?.refund_id || refund?.id,
     fields,
     raw: output
+  };
+}
+
+export function updateRefundResult(card: ResultCard, record: RefundRecord): ResultCard {
+  return {
+    ...normalizeResult("order_refund", record, card.id),
+    id: card.id,
+    refundId: card.refundId
   };
 }
 

@@ -1,5 +1,6 @@
 import { Archive, FileText, Gauge } from "lucide-react";
-import type { FAQCandidateRecord, QualityReviewRecord } from "../types";
+import { useState } from "react";
+import type { FAQCandidateRecord, FAQReview, QualityReviewRecord } from "../types";
 
 export function QualityView(props: {
   faqResult: string;
@@ -11,6 +12,8 @@ export function QualityView(props: {
   onKeywords: (value: string) => void;
   onQuality: () => void;
   onSaveFaq: () => void;
+  canReviewFaq: boolean;
+  onReviewFaq: (id: number, review: FAQReview) => Promise<void>;
   onSummary: () => void;
   qualityReviews: QualityReviewRecord[];
   faqCandidates: FAQCandidateRecord[];
@@ -115,11 +118,8 @@ export function QualityView(props: {
           </div>
           {props.faqCandidates.length ? (
             <div className="record-list">
-              {props.faqCandidates.slice(0, 8).map((item) => (
-                <div className="record-row" key={item.id}>
-                  <strong>{item.status ?? "待处理"}</strong>
-                  <span title={item.question}>{item.question || "未命名问题"}</span>
-                </div>
+              {props.faqCandidates.map(item => (
+                <FaqCandidate key={item.id} item={item} canReview={props.canReviewFaq} onReview={props.onReviewFaq} />
               ))}
             </div>
           ) : (
@@ -127,6 +127,74 @@ export function QualityView(props: {
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+const faqStatuses: Record<string, string> = {
+  pending_review: "待审核",
+  published: "已发布",
+  approved: "历史发布",
+  rejected: "已拒绝"
+};
+
+function FaqCandidate({ item, canReview, onReview }: {
+  item: FAQCandidateRecord;
+  canReview: boolean;
+  onReview: (id: number, review: FAQReview) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [question, setQuestion] = useState(item.question);
+  const [answer, setAnswer] = useState(item.answer);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = canReview && item.status === "pending_review";
+
+  async function review(decision: FAQReview) {
+    setBusy(true);
+    setError("");
+    try {
+      await onReview(item.id, decision);
+      setEditing(false);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "FAQ 审核失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="faq-record">
+      <div className="record-row">
+        <strong>{faqStatuses[item.status] ?? item.status}</strong>
+        <span title={item.question}>{item.question}</span>
+        {pending && (
+          <button className="btn sm" aria-expanded={editing} onClick={() => setEditing(!editing)} type="button">
+            {editing ? "收起" : "审核"}
+          </button>
+        )}
+      </div>
+      {pending && editing && (
+        <form className="faq-review-form" onSubmit={event => {
+          event.preventDefault();
+          void review({ action: "publish", question, answer });
+        }}>
+          <p>发布前请去掉姓名、地址和客户专属信息。</p>
+          <label className="field">
+            <span>问题</span>
+            <input required maxLength={100} value={question} onChange={event => setQuestion(event.target.value)} />
+          </label>
+          <label className="field">
+            <span>答案</span>
+            <textarea required maxLength={500} rows={4} value={answer} onChange={event => setAnswer(event.target.value)} />
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <div className="faq-review-actions">
+            <button className="btn sm" disabled={busy} onClick={() => void review({ action: "reject" })} type="button">拒绝</button>
+            <button className="btn sm primary" disabled={busy || !question.trim() || !answer.trim()} type="submit">批准并发布</button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

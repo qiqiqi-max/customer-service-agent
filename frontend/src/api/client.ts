@@ -3,16 +3,21 @@ import type {
   ChatResponse,
   ConversationDetail,
   ConversationsResponse,
+  FAQCandidateRecord,
   FAQResponse,
+  FAQReview,
   HealthResponse,
   ProductListResponse,
+  QualityReviewRecord,
   QualityResponse,
   RefundAction,
   RefundRecord,
-  SummaryResponse
-  , ToolCallRecord, QualityReviewRecord, FAQCandidateRecord
+  SummaryResponse,
+  ToolCallRecord
 } from "../types";
 import { approverKeyOrFallback, businessKey } from "./credentials";
+import { loadModelConnection } from "./modelConnection";
+import type { ModelConnection, ModelProviderCatalog, ModelTestResult } from "./modelConnection";
 
 type RequestOptions = {
   method?: "GET" | "POST";
@@ -20,6 +25,8 @@ type RequestOptions = {
   signal?: AbortSignal;
   /** Overrides the default business key, e.g. with the refund approver key. */
   apiKey?: string;
+  useModel?: boolean;
+  modelConnection?: ModelConnection;
 };
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -30,6 +37,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   const apiKey = options.apiKey ?? businessKey();
   if (apiKey) {
     headers["X-API-Key"] = apiKey;
+  }
+  const connection = options.modelConnection ?? (options.useModel ? loadModelConnection() : null);
+  if (connection) {
+    headers["X-LLM-Provider"] = connection.provider;
+    headers["X-LLM-Model"] = connection.model;
+    headers["X-LLM-API-Key"] = connection.apiKey;
   }
   const response = await fetch(path, {
     method: options.method ?? "GET",
@@ -91,6 +104,9 @@ function errorCode(payload: unknown): string | undefined {
 }
 
 export const api = {
+  modelProviders: () => request<ModelProviderCatalog>("/api/llm/providers"),
+  testModel: (connection: ModelConnection, signal?: AbortSignal) =>
+    request<ModelTestResult>("/api/llm/test", { method: "POST", modelConnection: connection, signal }),
   health: () => request<HealthResponse>("/health"),
   ready: () => request<HealthResponse>("/ready"),
   products: () => request<ProductListResponse>("/api/products"),
@@ -115,9 +131,13 @@ export const api = {
       `/api/quality-reviews?account_id=${encodeURIComponent(accountId)}${conversationId ? `&conversation_id=${encodeURIComponent(conversationId)}` : ""}&limit=${limit}`
     ),
   faqCandidates: (accountId: string, limit = 50) =>
-    request<{ candidates: FAQCandidateRecord[]; total?: number }>(
+    request<{ candidates: FAQCandidateRecord[]; can_review: boolean }>(
       `/api/faq-candidates?account_id=${encodeURIComponent(accountId)}&limit=${limit}`
     ),
+  reviewFaq: (accountId: string, candidateId: number, review: FAQReview) =>
+    request<FAQCandidateRecord>(`/api/faq-candidates/${candidateId}/review`, {
+      method: "POST", body: { ...review, account_id: accountId }
+    }),
   chat: (input: {
     message: string;
     accountId: string;
@@ -128,6 +148,7 @@ export const api = {
   }) =>
     request<ChatResponse>("/api/chat", {
       method: "POST",
+      useModel: true,
       body: {
         message: input.message,
         account_id: input.accountId,
@@ -141,6 +162,7 @@ export const api = {
   summary: (messages: ChatMessage[]) =>
     request<SummaryResponse>("/api/summary", {
       method: "POST",
+      useModel: true,
       body: {
         messages,
         model: "customer-service-agent"
@@ -154,6 +176,7 @@ export const api = {
   ) =>
     request<QualityResponse>("/api/quality-check", {
       method: "POST",
+      useModel: true,
       body: {
         content,
         keywords,
@@ -178,8 +201,10 @@ export const api = {
         account_id: input.accountId,
         conversation_id: input.conversationId || undefined
       }
-    })
-  ,refundAction: (refundId: string, action: RefundAction, accountId: string) =>
+    }),
+  refundDetail: (refundId: string, accountId: string) =>
+    request<RefundRecord>(`/api/refunds/${encodeURIComponent(refundId)}?account_id=${encodeURIComponent(accountId)}`),
+  refundAction: (refundId: string, action: RefundAction, accountId: string) =>
     request<RefundRecord>(`/api/refunds/${encodeURIComponent(refundId)}/${action}`, {
       method: "POST",
       body: { account_id: accountId },

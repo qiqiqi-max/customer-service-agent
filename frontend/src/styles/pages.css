@@ -4,7 +4,7 @@
   gap: 16px;
   width: 100%;
   max-width: 1200px;
-  margin: 0 auto;
+  margin: 0;
 }
 
 .page.is-narrow {
@@ -50,7 +50,7 @@
 }
 
 .data-table tbody tr:hover {
-  background: var(--surface-2);
+  background: var(--primary-soft);
 }
 
 .data-table tbody tr[aria-current="true"] {
@@ -111,14 +111,15 @@
   border-radius: var(--radius-sm);
   background: var(--surface);
   cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
 }
 
 .product-card:hover {
-  border-color: var(--line-strong);
+  border-color: var(--primary);
 }
 
 .product-card.is-selected {
-  border-color: var(--primary);
+  border-color: var(--primary-border);
   background: var(--primary-soft);
 }
 
@@ -166,10 +167,15 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.toggle-item:hover {
+  border-color: var(--primary-border);
 }
 
 .toggle-item:has(input:checked) {
-  border-color: var(--primary);
+  border-color: var(--primary-border);
   background: var(--primary-soft);
 }
 
@@ -254,7 +260,164 @@
   white-space: nowrap;
 }
 
+.faq-record {
+  border-bottom: 1px solid var(--line);
+}
+
+.faq-record:last-child {
+  border-bottom: 0;
+}
+
+.faq-record .record-row {
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.faq-review-form {
+  display: grid;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+.faq-review-form p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.faq-review-form textarea {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  resize: vertical;
+}
+
+.faq-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* Settings */
+.model-settings-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.model-settings-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.connection-badge {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.connection-badge.is-active {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.model-fields {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.model-key-label {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.secret-field {
+  position: relative;
+}
+
+.secret-field input {
+  padding-right: 42px;
+}
+
+.secret-field .icon-btn {
+  position: absolute;
+  right: 3px;
+  top: 2px;
+}
+
+.connection-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.connection-feedback svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.connection-feedback.is-info {
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+}
+
+.connection-feedback.is-success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.connection-feedback.is-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.model-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.access-settings > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.access-settings > summary::-webkit-details-marker {
+  display: none;
+}
+
+.access-settings:not([open]) > summary {
+  border-bottom: 0;
+}
+
+.access-settings h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.access-settings[open] .access-chevron {
+  transform: rotate(180deg);
+}
+
 .form-stack {
   display: grid;
   gap: 14px;
@@ -310,6 +473,20 @@
 }
 
 @media (max-width: 899px) {
+  .model-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .model-settings > .panel-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .model-form-actions > .form-actions {
+    margin-left: auto;
+  }
+
   .split {
     grid-template-columns: minmax(0, 1fr);
   }

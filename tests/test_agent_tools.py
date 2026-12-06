@@ -3,11 +3,14 @@ from uuid import uuid4
 
 from business_services import reset_business_service
 from agent_tools import build_openai_tools, build_tool_executor
+from tests.fixtures import seed_demo_account
 
 
 class TestAgentTools(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         reset_business_service()
+        self.account_id = f"agent_{uuid4().hex}"
+        seed_demo_account(self.account_id)
 
     def test_build_openai_tools_filters_enabled_functions(self):
         tools = build_openai_tools(["order_check"])
@@ -22,7 +25,7 @@ class TestAgentTools(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("required", refund["function"])
 
     async def test_order_check_executor_returns_orders(self):
-        executor = build_tool_executor(f"agent_{uuid4().hex}")
+        executor = build_tool_executor(self.account_id)
         output = await executor(
             {
                 "id": "call_1",
@@ -34,7 +37,7 @@ class TestAgentTools(unittest.IsolatedAsyncioTestCase):
         self.assertIn("order_id", output[0])
 
     async def test_pack_track_executor_returns_tracking(self):
-        account_id = f"agent_{uuid4().hex}"
+        account_id = self.account_id
         executor = build_tool_executor(account_id)
         orders = await executor(
             {
@@ -60,7 +63,7 @@ class TestAgentTools(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(len(output["events"]), 1)
 
     async def test_order_refund_executor_only_creates_pending_request(self):
-        account_id = f"agent_{uuid4().hex}"
+        account_id = self.account_id
         executor = build_tool_executor(account_id)
         orders = await executor(
             {

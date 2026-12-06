@@ -1,19 +1,19 @@
-import { ClipboardCheck, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings } from "lucide-react";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { ClipboardCheck, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings } from "lucide-react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import { DEFAULT_ACCOUNT_ID, FUNCTION_LABELS, SCENARIOS } from "./data/workbench";
-import { botUsageToInsights, collectInsights, normalizeResult } from "./lib/insights";
+import { botUsageToInsights, collectInsights, updateRefundResult } from "./lib/insights";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import type {
   ChatMessage,
   ConversationSummary,
   ExecutionRecord,
   FAQCandidateRecord,
+  FAQReview,
   QualityReviewRecord,
   Product,
   RefundAction,
   ResultCard,
-  RefundRecord,
   ScenarioPreset
 } from "./types";
 import { DeskView } from "./views/DeskView";
@@ -23,11 +23,11 @@ import { QualityView } from "./views/QualityView";
 import { SettingsView } from "./views/SettingsView";
 
 const viewItems = [
-  { id: "desk", label: "接待", title: "客户接待", subtitle: "处理客户消息，查看工具调用和工单结果", icon: MessageSquareText },
-  { id: "history", label: "会话", title: "历史会话", subtitle: "按账号查看已归档的接待记录", icon: History },
-  { id: "products", label: "货架", title: "商品货架", subtitle: "选择助手可以介绍和推荐的商品与能力", icon: PackageCheck },
-  { id: "quality", label: "质检", title: "质检复盘", subtitle: "会话总结、回复质检与 FAQ 沉淀", icon: ClipboardCheck },
-  { id: "settings", label: "配置", title: "接入配置", subtitle: "访问密钥与后端接入说明", icon: Settings }
+  { id: "desk", label: "客户接待", title: "客户接待", subtitle: "接待工作台", icon: MessageSquareText },
+  { id: "history", label: "历史会话", title: "历史会话", subtitle: "查询与管理接待记录", icon: History },
+  { id: "products", label: "商品货架", title: "商品货架", subtitle: "管理推荐商品与服务能力", icon: PackageCheck },
+  { id: "quality", label: "质检复盘", title: "质检复盘", subtitle: "会话质检与知识沉淀", icon: ClipboardCheck },
+  { id: "settings", label: "接入配置", title: "接入配置", subtitle: "服务与访问权限", icon: Settings }
 ] as const;
 
 type ViewId = (typeof viewItems)[number]["id"];
@@ -49,6 +49,11 @@ export function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [isSending, setIsSending] = useState(false);
+  const [isOpening, setIsOpening] = useState(false);
+  const conversationScope = useRef(0);
+  const productsRequest = useRef(0);
+  const conversationListRequest = useRef(0);
+  const qualityHistoryRequest = useRef(0);
   const [health, setHealth] = useState<"online" | "offline" | "checking">("checking");
   const [resultCards, setResultCards] = useState<ResultCard[]>([]);
   const [executionRecords, setExecutionRecords] = useState<ExecutionRecord[]>([]);
@@ -60,6 +65,7 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [qualityReviews, setQualityReviews] = useState<QualityReviewRecord[]>([]);
   const [faqCandidates, setFaqCandidates] = useState<FAQCandidateRecord[]>([]);
+  const [canReviewFaq, setCanReviewFaq] = useState(false);
   const isWide = useMediaQuery("(min-width: 1200px)");
   const [contextOpen, setContextOpen] = useState(isWide);
 
@@ -99,7 +105,7 @@ export function App() {
   }, [contextOpen, isWide]);
 
   useEffect(() => {
-    if (activeView === "quality") void loadQualityHistory();
+    if (activeView === "quality" && accountId.trim()) void loadQualityHistory();
   }, [activeView, accountId, conversationId]);
 
   async function refreshHealth() {
@@ -113,29 +119,41 @@ export function App() {
   }
 
   async function loadProducts() {
+    const request = ++productsRequest.current;
     try {
       const payload = await api.products();
+      if (request !== productsRequest.current) return;
       setProducts(payload.products ?? []);
       setSelectedProducts(new Set((payload.products ?? []).map((item) => item.name)));
     } catch (error) {
+      if (request !== productsRequest.current) return;
       showNotice(error instanceof Error ? error.message : "商品数据加载失败");
     }
   }
 
   async function loadConversations(nextAccountId = accountId, page = conversationPage, pageSize = conversationPageSize) {
+    const request = ++conversationListRequest.current;
+    if (!nextAccountId.trim()) return;
     try {
       const payload = await api.conversations(nextAccountId, pageSize, (page - 1) * pageSize);
+      if (request !== conversationListRequest.current) return;
       setConversations(payload.conversations ?? []);
       setConversationPage(page);
       setConversationTotal(payload.total ?? 0);
     } catch (error) {
+      if (request !== conversationListRequest.current) return;
       showNotice(error instanceof Error ? error.message : "历史会话加载失败");
     }
   }
 
   async function openConversation(id: string) {
+    if (!accountId.trim()) return;
+    resetConversation();
+    const scope = conversationScope.current;
+    setIsOpening(true);
     try {
       const payload = await api.conversation(id, accountId);
+      if (scope !== conversationScope.current) return;
       setConversationId(payload.id);
       setMessages(
         payload.messages?.length
@@ -146,29 +164,63 @@ export function App() {
       showNotice("历史会话已载入");
       const insights = collectInsights(payload.messages ?? []);
       setExecutionRecords(insights.executions);
-      setResultCards(insights.results);
-      const toolPayload = await api.toolCalls(id, accountId);
-      setExecutionRecords((toolPayload.tool_calls ?? []).map((item, index) => ({
+      setResultCards(insights.results.map(card => card.refundId ? { ...card, status: "checking" } : card));
+      void loadHistoricalTools(id, accountId, scope, insights.executions);
+      void refreshHistoricalRefunds(insights.results, accountId, scope);
+    } catch (error) {
+      if (scope !== conversationScope.current) return;
+      showNotice(error instanceof Error ? error.message : "会话载入失败");
+    } finally {
+      if (scope === conversationScope.current) setIsOpening(false);
+    }
+  }
+
+  async function loadHistoricalTools(id: string, account: string, scope: number, previous: ExecutionRecord[]) {
+    try {
+      const payload = await api.toolCalls(id, account);
+      if (scope !== conversationScope.current) return;
+      const records = (payload.tool_calls ?? []).map((item, index) => ({
         id: String(item.id ?? index),
         action: "历史工具调用",
         tool: FUNCTION_LABELS.get(item.tool_name ?? "") || item.tool_name || "未命名工具",
         input: item.input_json,
         output: item.output_json
-      })));
+      }));
+      if (records.length) setExecutionRecords(current => current === previous ? records : current);
     } catch (error) {
-      showNotice(error instanceof Error ? error.message : "会话载入失败");
+      if (scope === conversationScope.current) {
+        showNotice(error instanceof Error ? error.message : "历史工具调用加载失败");
+      }
     }
   }
 
+  async function refreshHistoricalRefunds(cards: ResultCard[], account: string, scope: number) {
+    const ids = new Set(cards.flatMap(card => card.refundId ? [card.refundId] : []));
+    await Promise.all(Array.from(ids, async id => {
+      const record = await api.refundDetail(id, account).catch(() => null);
+      if (scope !== conversationScope.current) return;
+      setResultCards(current => current.map(card => {
+        if (card.refundId !== id || card.status !== "checking") return card;
+        return record?.status ? updateRefundResult(card, record) : { ...card, status: "unavailable" };
+      }));
+    }));
+  }
+
   async function loadQualityHistory() {
+    const scope = conversationScope.current;
+    const request = ++qualityHistoryRequest.current;
+    const isCurrent = () => scope === conversationScope.current && request === qualityHistoryRequest.current;
     try {
       const [reviews, candidates] = await Promise.all([
         api.qualityReviews(accountId, conversationId),
         api.faqCandidates(accountId)
       ]);
+      if (!isCurrent()) return;
       setQualityReviews(reviews.reviews ?? []);
       setFaqCandidates(candidates.candidates ?? []);
+      setCanReviewFaq(candidates.can_review === true);
     } catch (error) {
+      if (!isCurrent()) return;
       showNotice(error instanceof Error ? error.message : "复盘记录加载失败");
     }
   }
@@ -205,10 +257,11 @@ export function App() {
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || isSending) {
+    if (!content || !accountId.trim() || isSending || isOpening) {
       return;
     }
 
+    const scope = conversationScope.current;
     const userMessage: ChatMessage = { role: "user", content };
     const history = messages.filter((item) => item.role !== "system");
     setMessages((current) => [...current, userMessage]);
@@ -224,6 +277,7 @@ export function App() {
         productList: selectedProductNames,
         history
       });
+      if (scope !== conversationScope.current) return;
       const answer = payload.answer || "后端没有返回内容。";
       setConversationId(payload.conversation_id ?? conversationId);
       setMessages((current) => [
@@ -242,6 +296,7 @@ export function App() {
       setResultCards(insights.results);
       await loadConversations(accountId);
     } catch (error) {
+      if (scope !== conversationScope.current) return;
       setMessages((current) => [
         ...current,
         {
@@ -250,11 +305,12 @@ export function App() {
         }
       ]);
     } finally {
-      setIsSending(false);
+      if (scope === conversationScope.current) setIsSending(false);
     }
   }
 
   async function handleSummary() {
+    const scope = conversationScope.current;
     try {
       const summaryMessages = messages.filter(
         (item) => item.role === "user" || item.role === "assistant"
@@ -268,13 +324,16 @@ export function App() {
       }
       setSummary("正在生成会话总结...");
       const payload = await api.summary(summaryMessages);
+      if (scope !== conversationScope.current) return;
       setSummary(payload.summary || "暂无可总结内容。");
     } catch (error) {
+      if (scope !== conversationScope.current) return;
       setSummary(`生成失败：${error instanceof Error ? error.message : "未知错误"}`);
     }
   }
 
   async function handleQuality() {
+    const scope = conversationScope.current;
     try {
       setQuality("正在检查当前会话的完整对话...");
       const content = messages
@@ -287,17 +346,20 @@ export function App() {
         conversationId,
         accountId
       );
+      if (scope !== conversationScope.current) return;
       const structured = payload.structured_result;
       const prefix = structured
         ? `风险等级：${structured.risk_level ?? "unknown"}，命中 ${structured.hit_count ?? 0} 条\n`
         : "";
       setQuality(`${prefix}${payload.result || "没有返回质检说明。"}`);
     } catch (error) {
+      if (scope !== conversationScope.current) return;
       setQuality(`质检失败：${error instanceof Error ? error.message : "未知错误"}`);
     }
   }
 
   async function handleSaveFaq() {
+    const scope = conversationScope.current;
     try {
       const question = latestUserMessage?.content;
       const answer = latestAssistantMessage?.content;
@@ -313,36 +375,50 @@ export function App() {
         accountId,
         conversationId
       });
-      setFaqResult(payload.message === "success" ? "FAQ 已保存到后端知识沉淀接口。" : "FAQ 已提交。");
+      if (scope !== conversationScope.current) return;
+      setFaqResult("FAQ 候选已提交，等待审核。");
+      if (payload.candidate) {
+        const candidate = payload.candidate;
+        setFaqCandidates(current => [candidate, ...current.filter(item => item.id !== candidate.id)]);
+      }
+      void loadQualityHistory();
     } catch (error) {
+      if (scope !== conversationScope.current) return;
       setFaqResult(`保存失败：${error instanceof Error ? error.message : "未知错误"}`);
     }
+  }
+
+  async function handleFaqReview(id: number, review: FAQReview) {
+    const scope = conversationScope.current;
+    const candidate = await api.reviewFaq(accountId, id, review);
+    if (scope !== conversationScope.current) return;
+    setFaqCandidates(current => current.map(item => item.id === id ? candidate : item));
+    void loadQualityHistory();
   }
 
   async function handleRefundAction(
     refundId: string,
     action: RefundAction
   ) {
+    const scope = conversationScope.current;
     try {
       const payload = await api.refundAction(refundId, action, accountId);
-      setResultCards((current) => current.map((card) => {
-        const raw = card.raw && typeof card.raw === "object" ? card.raw as RefundRecord : null;
-        const cardRefundId = raw?.refund_id || raw?.id;
-        return cardRefundId === refundId
-          ? normalizeResult("order_refund", payload, card.id)
-          : card;
-      }));
+      if (scope !== conversationScope.current) return;
+      setResultCards(current => current.map(card => card.refundId === refundId ? updateRefundResult(card, payload) : card));
       showNotice(payload.message || "退款状态已更新");
     } catch (error) {
+      if (scope !== conversationScope.current) return;
       showNotice(error instanceof Error ? error.message : "退款操作失败");
     }
   }
 
-  function startNewConversation() {
+  function resetConversation() {
+    conversationScope.current++;
     setConversationId(null);
     setMessages([]);
     setDraft("");
-    setActiveView("desk");
+    setIsSending(false);
+    setIsOpening(false);
     setExecutionRecords([]);
     setResultCards([]);
     setSummary("暂无会话总结。");
@@ -350,7 +426,32 @@ export function App() {
     setFaqResult("暂无 FAQ 沉淀。");
   }
 
+  function startNewConversation() {
+    resetConversation();
+    setActiveView("desk");
+  }
+
+  function clearAccountViews() {
+    resetConversation();
+    setConversations([]);
+    setConversationPage(1);
+    setConversationTotal(0);
+    setQualityReviews([]);
+    setFaqCandidates([]);
+    setCanReviewFaq(false);
+    setNotice(null);
+  }
+
+  function switchAccount(nextAccount: string) {
+    clearAccountViews();
+    setAccountId(nextAccount);
+    void loadConversations(nextAccount, 1, conversationPageSize);
+  }
+
   function handleCredentialsChange(message: string) {
+    clearAccountViews();
+    setProducts([]);
+    setSelectedProducts(new Set());
     showNotice(message);
     void loadProducts();
     void loadConversations(accountId, 1, conversationPageSize);
@@ -365,13 +466,14 @@ export function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">客</div>
+          <div className="brand-mark"><Headphones size={21} strokeWidth={1.8} /></div>
           <div>
             <strong>客服中控台</strong>
-            <small>接待 · 履约 · 知识沉淀</small>
+            <small>客户服务工作台</small>
           </div>
         </div>
 
+        <div className="nav-label">工作空间</div>
         <nav className="nav" aria-label="主导航">
           {viewItems.map((item) => {
             const Icon = item.icon;
@@ -383,7 +485,7 @@ export function App() {
                 onClick={() => setActiveView(item.id)}
                 type="button"
               >
-                <Icon size={18} />
+                <Icon size={18} strokeWidth={1.7} />
                 {item.label}
               </button>
             );
@@ -409,7 +511,7 @@ export function App() {
               <span>账号</span>
               <input
                 aria-label="客户账号"
-                onChange={(event) => setAccountId(event.target.value)}
+                onChange={(event) => switchAccount(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") void loadConversations(accountId, 1, conversationPageSize);
                 }}
@@ -437,7 +539,7 @@ export function App() {
                 type="button"
               >
                 <PanelRight size={16} />
-                <span className="btn-text">上下文</span>
+                <span className="btn-text">工作面板</span>
                 {resultCards.length > 0 && <span className="badge accent">{resultCards.length}</span>}
               </button>
             )}
@@ -454,6 +556,7 @@ export function App() {
               draft={draft}
               executionRecords={executionRecords}
               isSending={isSending}
+              isOpening={isOpening}
               messages={messages}
               products={products}
               resultCards={resultCards}
@@ -510,13 +613,15 @@ export function App() {
               onKeywords={setQualityKeywords}
               onQuality={handleQuality}
               onSaveFaq={handleSaveFaq}
+              canReviewFaq={canReviewFaq}
+              onReviewFaq={handleFaqReview}
               onSummary={handleSummary}
               qualityReviews={qualityReviews}
               faqCandidates={faqCandidates}
             />
           )}
 
-          {activeView === "settings" && <SettingsView onCredentialsChange={handleCredentialsChange} />}
+          {activeView === "settings" && <SettingsView onCredentialsChange={handleCredentialsChange} onModelChange={showNotice} />}
         </div>
       </main>
 

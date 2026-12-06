@@ -1,4 +1,4 @@
-import { Check, Loader2, MessageSquareText, Send } from "lucide-react";
+import { ArrowUpRight, Check, Loader2, MessageSquareText, Send } from "lucide-react";
 import { FormEvent, KeyboardEvent, useEffect, useRef } from "react";
 import { ContextPanel } from "../components/ContextPanel";
 import { Popover } from "../components/Popover";
@@ -21,6 +21,7 @@ export function DeskView(props: {
   draft: string;
   executionRecords: ExecutionRecord[];
   isSending: boolean;
+  isOpening: boolean;
   messages: ChatMessage[];
   products: Product[];
   resultCards: ResultCard[];
@@ -124,16 +125,24 @@ export function DeskView(props: {
             ))
           ) : (
             <div className="welcome">
-              <div className="welcome-icon"><MessageSquareText size={22} /></div>
-              <h2>{props.activeScenario.label}</h2>
-              <p>{props.activeScenario.tone}选一条示例问题开始，或直接输入客户消息。</p>
+              <div className="welcome-heading">
+                <div className="welcome-icon"><MessageSquareText size={23} strokeWidth={1.5} /></div>
+                <div>
+                  <p className="welcome-eyebrow">{props.activeScenario.label}</p>
+                  <h2>开始客户接待</h2>
+                </div>
+              </div>
+              <p>在下方输入客户消息，或选择常用问题开始接待。</p>
               {props.messages.map((message, index) => (
                 <MessageItem key={`${message.role}-${index}`} message={message} />
               ))}
+              <div className="prompt-section-title">常用问题<span>点击填入输入框</span></div>
               <div className="prompt-list">
-                {props.activeScenario.prompts.map((prompt) => (
+                {props.activeScenario.prompts.map((prompt, index) => (
                   <button key={prompt} className="prompt-card" onClick={() => props.onPrompt(prompt)} type="button">
-                    {prompt}
+                    <span className="prompt-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                    <span>{prompt}</span>
+                    <ArrowUpRight size={16} aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -150,6 +159,7 @@ export function DeskView(props: {
         </div>
 
         <form className="composer" onSubmit={props.onSend} ref={formRef}>
+          <div className="composer-label">客户消息</div>
           {hasConversation && (
             <div className="prompt-chips">
               {props.activeScenario.prompts.map((prompt) => (
@@ -164,13 +174,13 @@ export function DeskView(props: {
               aria-label="客户消息"
               onChange={(event) => props.onDraftChange(event.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="输入客户问题，例如：我之前买的腰靠垫现在送到哪里了？"
+              placeholder="输入客户消息…"
               rows={2}
               value={props.draft}
             />
             <div className="composer-foot">
-              <span>Ctrl + Enter 发送，Enter 换行</span>
-              <button className="btn primary" disabled={props.isSending || !props.draft.trim()} type="submit">
+              <span><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 发送 <i>·</i> Enter 换行</span>
+              <button className="btn primary" disabled={props.isSending || props.isOpening || !props.draft.trim()} type="submit">
                 {props.isSending ? <Loader2 className="spin" size={16} /> : <Send size={16} />}
                 发送
               </button>

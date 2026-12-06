@@ -1,4 +1,5 @@
 import asyncio
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -13,13 +14,16 @@ from data.refunds import (
     approve_refund,
     create_refund_request,
     execute_refund,
+    get_refund_request,
     reject_refund,
 )
 from observability import elapsed_ms, log_event, monotonic
 
 
 class BusinessServiceError(Exception):
-    pass
+    def __init__(self, message: str, status_code: int = 502):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class BusinessDataService(ABC):
@@ -46,6 +50,10 @@ class BusinessDataService(ABC):
 
     @abstractmethod
     async def refund_order(self, account_id: str, order_id: str, reason: str = "") -> Any:
+        pass
+
+    @abstractmethod
+    async def get_refund(self, account_id: str, refund_id: str) -> Any:
         pass
 
     @abstractmethod
@@ -104,19 +112,26 @@ class LocalDatabaseBusinessDataService(BusinessDataService):
         started = monotonic()
         if order_id:
             order = await orders.get_order(account_id, order_id)
-            if not order:
-                result = "Order information not found"
-                _log_business_call("get_tracking", self.provider_name, account_id, started, result)
-                return result
-            if order["status"] == OrderStatus.REFUNDED.value:
-                result = "Order has been refunded, no shipping information available"
-                _log_business_call("get_tracking", self.provider_name, account_id, started, result)
-                return result
-            if order["status"] == OrderStatus.PENDING.value:
-                result = "Order has not been shipped yet, no tracking information available"
-                _log_business_call("get_tracking", self.provider_name, account_id, started, result)
-                return result
-            tracking_number = order.get("tracking_number") or ""
+        elif tracking_number:
+            order = await orders.get_order_by_tracking_number(account_id, tracking_number)
+        else:
+            result = "Order has no tracking number"
+            _log_business_call("get_tracking", self.provider_name, account_id, started, result)
+            return result
+
+        if not order:
+            result = "Order information not found"
+            _log_business_call("get_tracking", self.provider_name, account_id, started, result)
+            return result
+        if order["status"] == OrderStatus.REFUNDED.value:
+            result = "Order has been refunded, no shipping information available"
+            _log_business_call("get_tracking", self.provider_name, account_id, started, result)
+            return result
+        if order["status"] == OrderStatus.PENDING.value:
+            result = "Order has not been shipped yet, no tracking information available"
+            _log_business_call("get_tracking", self.provider_name, account_id, started, result)
+            return result
+        tracking_number = order.get("tracking_number") or ""
 
         if not tracking_number:
             result = "Order has no tracking number"
@@ -132,6 +147,9 @@ class LocalDatabaseBusinessDataService(BusinessDataService):
         result = await create_refund_request(account_id, order_id, reason)
         _log_business_call("refund_order", self.provider_name, account_id, started, result)
         return result
+
+    async def get_refund(self, account_id: str, refund_id: str) -> Any:
+        return await get_refund_request(account_id, refund_id)
 
     async def approve_refund(
         self, account_id: str, refund_id: str, actor: str | None = None
@@ -217,12 +235,24 @@ class HttpBusinessDataService(BusinessDataService):
             },
         )
 
+    async def get_refund(self, account_id: str, refund_id: str) -> Any:
+        try:
+            return await self._request(
+                "GET",
+                f"/refunds/{urllib.parse.quote(refund_id, safe='')}",
+                query={"account_id": account_id},
+            )
+        except BusinessServiceError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
     async def approve_refund(
         self, account_id: str, refund_id: str, actor: str | None = None
     ) -> Any:
         return await self._request(
             "POST",
-            f"/refunds/{urllib.parse.quote(refund_id)}/approve",
+            f"/refunds/{urllib.parse.quote(refund_id, safe='')}/approve",
             query={"account_id": account_id},
             headers=_actor_headers(actor),
         )
@@ -232,7 +262,7 @@ class HttpBusinessDataService(BusinessDataService):
     ) -> Any:
         return await self._request(
             "POST",
-            f"/refunds/{urllib.parse.quote(refund_id)}/execute",
+            f"/refunds/{urllib.parse.quote(refund_id, safe='')}/execute",
             query={"account_id": account_id},
             headers=_actor_headers(actor),
         )
@@ -242,7 +272,7 @@ class HttpBusinessDataService(BusinessDataService):
     ) -> Any:
         return await self._request(
             "POST",
-            f"/refunds/{urllib.parse.quote(refund_id)}/reject",
+            f"/refunds/{urllib.parse.quote(refund_id, safe='')}/reject",
             query={"account_id": account_id},
             headers=_actor_headers(actor),
         )
@@ -316,12 +346,20 @@ class HttpBusinessDataService(BusinessDataService):
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
+            status_code = exc.code if exc.code in (404, 409) else 502
+            message = {
+                404: "Business resource not found",
+                409: "Business operation conflicts with the current resource state",
+                502: "Business API request failed",
+            }[status_code]
+            exc.close()
             raise BusinessServiceError(
-                f"Business API request failed with {exc.code}: {detail}"
+                message, status_code=status_code,
             ) from exc
-        except urllib.error.URLError as exc:
-            raise BusinessServiceError(f"Business API request failed: {exc}") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise BusinessServiceError("Business API is unavailable") from exc
+        except UnicodeDecodeError as exc:
+            raise BusinessServiceError("Business API returned invalid UTF-8 response.") from exc
 
         if not raw:
             return {}

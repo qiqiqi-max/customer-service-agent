@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, inspect
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTOR_COLUMNS = {"approved_by", "rejected_by", "executed_by"}
+FAQ_REVIEW_COLUMNS = {"reviewed_by", "reviewed_at"}
 
 
 class TestMigrations(unittest.TestCase):
@@ -20,20 +21,24 @@ class TestMigrations(unittest.TestCase):
             alembic_config.set_main_option("script_location", str(ROOT / "alembic"))
             with patch("config.database_url", ""), patch("config.conversation_db_path", db_path):
                 command.upgrade(alembic_config, "head")
-                head_columns = self._refund_columns(db_path)
+                head_columns = self._columns(db_path, "refund_requests")
+                self.assertTrue(FAQ_REVIEW_COLUMNS <= self._columns(db_path, "faq_candidates"))
                 command.downgrade(alembic_config, "-1")
-                downgraded_columns = self._refund_columns(db_path)
+                self.assertFalse(FAQ_REVIEW_COLUMNS & self._columns(db_path, "faq_candidates"))
+                command.downgrade(alembic_config, "-1")
+                downgraded_columns = self._columns(db_path, "refund_requests")
                 command.upgrade(alembic_config, "head")
-                reupgraded_columns = self._refund_columns(db_path)
+                reupgraded_columns = self._columns(db_path, "refund_requests")
+                self.assertTrue(FAQ_REVIEW_COLUMNS <= self._columns(db_path, "faq_candidates"))
 
         self.assertTrue(ACTOR_COLUMNS <= head_columns)
         self.assertFalse(ACTOR_COLUMNS & downgraded_columns)
         self.assertTrue(ACTOR_COLUMNS <= reupgraded_columns)
 
-    def _refund_columns(self, db_path: str) -> set[str]:
+    def _columns(self, db_path: str, table_name: str) -> set[str]:
         engine = create_engine(f"sqlite:///{Path(db_path).as_posix()}")
         try:
-            return {column["name"] for column in inspect(engine).get_columns("refund_requests")}
+            return {column["name"] for column in inspect(engine).get_columns(table_name)}
         finally:
             engine.dispose()
 

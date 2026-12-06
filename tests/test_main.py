@@ -59,6 +59,58 @@ class TestRouteRegistration(unittest.TestCase):
         self.assertEqual(standard_allowed.status_code, 200)
         self.assertEqual(legacy_allowed.status_code, 200)
 
+    def test_legacy_chat_has_one_post_route(self):
+        routes = [
+            route for route in main.create_server().app.routes
+            if getattr(route, "path", None) == "/api/v3/bots/chat/completions"
+        ]
+        self.assertEqual(len(routes), 1)
+        self.assertEqual(routes[0].methods, {"POST"})
+
+    def test_legacy_chat_rejects_missing_or_invalid_keys(self):
+        body = {
+            "model": "test", "stream": False,
+            "messages": [{"role": "user", "content": "hello"}],
+        }
+        with patch("main.api_keys", ["secret-key"]), \
+                patch("main.refund_approver_keys", []), patch("main.mock_mode", True):
+            with TestClient(main.create_server().app) as client:
+                for suffix in ("", "/"):
+                    for headers in ({}, {"X-API-Key": "wrong"}):
+                        with self.subTest(suffix=suffix, headers=headers):
+                            response = client.post(
+                                "/api/v3/bots/chat/completions" + suffix,
+                                json=body, headers=headers,
+                            )
+                            self.assertEqual(response.status_code, 401)
+                response = client.request(
+                    "GET", "/api/v3/bots/chat/completions", json=body,
+                )
+                self.assertEqual(response.status_code, 405)
+
+    def test_authenticated_legacy_chat_preserves_json_and_streaming(self):
+        with patch("main.api_keys", ["secret-key"]), \
+                patch("main.refund_approver_keys", []), patch("main.mock_mode", True):
+            with TestClient(main.create_server().app) as client:
+                for streaming in (False, True):
+                    with self.subTest(stream=streaming):
+                        response = client.post(
+                            "/api/v3/bots/chat/completions",
+                            headers={"Authorization": "Bearer secret-key"},
+                            json={
+                                "model": "test", "stream": streaming,
+                                "messages": [{"role": "user", "content": "hello"}],
+                            },
+                        )
+                        self.assertEqual(response.status_code, 200)
+                        if streaming:
+                            self.assertIn("text/event-stream", response.headers["content-type"])
+                            self.assertIn("data:", response.text)
+                            self.assertIn("conversation_id", response.text)
+                        else:
+                            self.assertTrue(response.json()["choices"][0]["message"]["content"])
+                            self.assertIn("conversation_id", response.json()["metadata"])
+
     def test_refund_actions_require_approver_key(self):
         service = MagicMock()
         service.approve_refund = AsyncMock(return_value={"status": "approved"})
@@ -106,6 +158,22 @@ class TestRouteRegistration(unittest.TestCase):
                 )
 
         self.assertEqual(response.status_code, 403)
+
+    def test_approver_only_configuration_protects_business_endpoints(self):
+        with patch("main.api_keys", []), \
+                patch("main.refund_approver_keys", ["approver-key"]):
+            with TestClient(main.create_server().app) as client:
+                for headers, expected in (
+                    ({}, 401),
+                    ({"X-API-Key": "wrong"}, 401),
+                    ({"X-API-Key": "approver-key"}, 200),
+                    ({"Authorization": "Bearer approver-key"}, 200),
+                ):
+                    with self.subTest(headers=headers):
+                        result = client.get(
+                            "/api/conversations?account_id=100000", headers=headers,
+                        )
+                        self.assertEqual(result.status_code, expected)
 
     def test_scoped_endpoints_require_account_id(self):
         with patch("main.api_keys", []):
@@ -377,17 +445,17 @@ class TestBusinessAPI(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(context.exception.status_code, 403)
 
-    async def test_api_save_faq_uses_existing_save_handler(self):
+    async def test_api_save_faq_returns_a_pending_candidate(self):
         faq = main.FAQRequest(
             question="install",
             answer="follow the guide",
             score=5,
             account_id="100000",
         )
-        with patch("main.save_faq", AsyncMock(return_value={"message": "success"})):
-            result = await main.api_save_faq(faq)
-
-        self.assertEqual(result, {"message": "success"})
+        result = await main.api_save_faq(faq)
+        self.assertEqual(result["message"], "success")
+        self.assertEqual(result["candidate"]["status"], "pending_review")
+        self.assertEqual(result["candidate"]["question"], "install")
 
     async def test_api_quality_check_returns_result(self):
         with patch("quality_inspection.mock_mode", True):

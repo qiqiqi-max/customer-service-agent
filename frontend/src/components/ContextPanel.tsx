@@ -39,7 +39,7 @@ export function ContextPanel(props: {
       {props.open && <div className="drawer-backdrop" onClick={props.onClose} />}
       <aside className={props.open ? "context panel is-open" : "context panel"} aria-label="工作上下文">
         <div className="context-head">
-          <h2>工作上下文</h2>
+          <h2>工作面板</h2>
           <button className="icon-btn" onClick={props.onClose} title="收起面板" type="button">
             <X size={16} />
           </button>
@@ -80,7 +80,7 @@ export function ContextPanel(props: {
               </section>
               <section>
                 <h3 className="section-label">最近诉求</h3>
-                {latestUser ? <p className="quote">{latestUser.content}</p> : <p className="empty">尚未开始接待。</p>}
+                {latestUser ? <p className="quote">{latestUser.content}</p> : <p className="empty">接待开始后显示客户诉求</p>}
               </section>
               <section>
                 <h3 className="section-label">最近会话</h3>

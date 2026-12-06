@@ -27,7 +27,7 @@
 - 退款审批：退款申请先进入 `pending_approval`，经人工批准后才允许执行，避免 Agent 直接改动订单状态。
 - 会话持久化：保存会话、消息、工具调用记录，便于追踪一次回复的来源。
 - 质检复盘：按会话读取完整的多轮客户与客服消息，结合规则配置检查漏答、风险话术和工具使用情况，并保存质检结果。
-- FAQ 沉淀：将高质量问答保存为候选 FAQ，用于后续知识库维护。
+- FAQ 沉淀：将问答脱敏后提交候选，在「质检复盘」审核发布后才进入检索。
 - 多模型适配：兼容 DeepSeek、智谱、火山引擎和 OpenAI Compatible API。
 - MySQL 数据层：商品、订单、物流、FAQ、会话和质检数据统一落库，方便用 Navicat 查看。
 
@@ -103,6 +103,8 @@ customer-service-agent/
 
 后端开启鉴权后，在工作台「配置」页填写 API 密钥；审批人另外填写审批人密钥。两个密钥都只保存在当前标签页的 `sessionStorage` 中，关闭标签页即清除。
 
+多人使用的环境配置 `STAFF_ACCESS_JSON`，为每位客服绑定独立密钥、可访问的客户账号和审核权限。启用后，退款记录会写入实际客服 ID。详见 [客服身份和授权](API.md#staff-access)。
+
 ## MySQL 与 Dify 分工
 
 - MySQL：保存结构化业务数据，包括商品、订单、物流、会话、消息、工具调用、质检记录和 FAQ 候选。
@@ -124,7 +126,7 @@ customer-service-agent/
 - `quality_reviews`：质检记录，可关联会话。
 - `faq_candidates`：客服接待中沉淀出的 FAQ 候选，可关联会话。
 
-Alembic 负责维护表结构迁移。当前迁移已经覆盖会话表外键、退款申请表和退款操作人字段，启动脚本会先执行迁移，再补齐缺失的基础数据。默认 seed 不会清空已有业务数据。
+Alembic 负责维护表结构迁移。当前迁移已经覆盖会话表外键、退款申请表和退款操作人字段。正式模式只维护表结构，启动和订单查询都不会自动写入演示数据。
 
 ## 本地启动
 
@@ -184,7 +186,13 @@ BUSINESS_DATA_PROVIDER=mysql
 .\start_workbench.ps1
 ```
 
-启动脚本会执行数据库迁移，并在商品、订单、物流或 FAQ 初始表为空时补齐基础数据。默认不会清空已有业务数据。
+启动脚本会执行数据库迁移。正式模式的空数据库需要导入实际商品和业务数据；新账号查询订单会返回空列表。
+
+只有 `MOCK_MODE=True` 或 `BUSINESS_DATA_PROVIDER=mock` 才自动生成演示数据，请使用专门的演示数据库。也可以在演示数据库中显式初始化样例数据：
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.seed_mysql_data
+```
 
 需要重置基础数据时，可以手动执行：
 
@@ -227,6 +235,14 @@ http://127.0.0.1:8090/ready
 
 - [docs/dify_product_service_knowledge.md](docs/dify_product_service_knowledge.md)
 - [docs/dify_faq_knowledge.md](docs/dify_faq_knowledge.md)
+
+Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `account_id`，公共资料设置 `visibility=public` 并移除 `account_id` 字段。工作台审核通过的 FAQ 存在 MySQL，启用 Dify 时同样会按客户账号参与检索。旧文档只有正文或文件名中的账号信息时不会被当作归属证明，需要先补齐元数据。若商品和 FAQ 共用一个 Dataset，所有文档都遵守这一规则；独立商品 Dataset 可继续存放未标记的公共商品资料。详见 [API.md](API.md#dify-document-ownership)。
+
+## 测试
+
+- 后端和中文 FAQ 检索回归运行 `uv run pytest -q`。
+- 浏览器测试在 `frontend/` 下运行 `npm ci`、`npx playwright install --only-shell chromium` 和 `npm run test:e2e`。
+- MySQL 集成测试将 `TEST_MYSQL_URL` 指向空的专用 MySQL 8.0 数据库 `csa_test`，再运行 `uv run pytest -q tests/test_mysql_integration.py`。测试会在该库执行迁移、并发退款和回滚。
 
 ## 验证状态
 

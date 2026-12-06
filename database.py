@@ -15,10 +15,12 @@ from sqlalchemy import (
     Column,
     ForeignKey,
     Integer,
+    LargeBinary,
     MetaData,
     String,
     Table,
     Text,
+    cast,
     create_engine,
     event,
 )
@@ -30,6 +32,11 @@ from seed_data import ensure_seed_data
 
 
 metadata = MetaData()
+
+
+def account_id_matches(column, account_id: str):
+    """Apply exact account identity even when MySQL uses a case-insensitive collation."""
+    return (column == account_id) & (cast(column, LargeBinary) == account_id.encode("utf-8"))
 
 products = Table(
     "products",
@@ -183,6 +190,8 @@ faq_candidates = Table(
     Column("answer", Text, nullable=False),
     Column("score", Integer, nullable=False),
     Column("status", String(32), nullable=False, index=True),
+    Column("reviewed_by", String(100), nullable=True),
+    Column("reviewed_at", BigInteger, nullable=True),
     Column("created_at", BigInteger, nullable=False),
 )
 
@@ -243,7 +252,7 @@ _init_lock = threading.Lock()
 
 
 def init_db() -> None:
-    """Create tables and seed base data once per database URL per process."""
+    """Create tables once; only explicit demo modes populate starter data."""
     url = get_database_url()
     if url in _initialized_urls:
         return
@@ -252,7 +261,8 @@ def init_db() -> None:
             return
         engine = get_engine(url)
         metadata.create_all(engine)
-        ensure_seed_data(engine)
+        if config.mock_mode or config.business_data_provider == "mock":
+            ensure_seed_data(engine)
         _initialized_urls.add(url)
 
 

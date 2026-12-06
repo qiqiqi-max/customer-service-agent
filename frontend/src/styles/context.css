@@ -5,6 +5,10 @@
   width: var(--context-w);
   min-height: 0;
   overflow: hidden;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .context-head {
@@ -12,18 +16,20 @@
   flex: none;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 8px 0 14px;
+  min-height: 58px;
+  padding: 12px 16px 8px 20px;
 }
 
 .context-head h2 {
   font-size: 14px;
+  font-weight: 600;
 }
 
 .tabs {
   display: flex;
   flex: none;
-  gap: 2px;
-  padding: 8px 10px 0;
+  gap: 16px;
+  padding: 0 20px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -32,12 +38,12 @@
   align-items: center;
   gap: 6px;
   height: 34px;
-  padding: 0 10px;
+  padding: 0 2px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--ink-2);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .tab:hover {
@@ -46,30 +52,46 @@
 
 .tab.is-active {
   border-bottom-color: var(--primary);
-  color: var(--primary);
+  color: var(--primary-hover);
 }
 
 .context-body {
   display: grid;
   align-content: start;
-  gap: 16px;
+  gap: 24px;
   flex: 1;
   min-height: 0;
-  padding: 14px;
+  padding: 20px;
   overflow-y: auto;
 }
 
+.context-body > section + section {
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
 .section-label {
-  margin-bottom: 8px;
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 14px;
+  color: var(--ink);
   font-size: 12px;
   font-weight: 600;
+}
+
+.section-label::before {
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--primary);
+  content: "";
 }
 
 .kv {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px 14px;
+  gap: 12px 14px;
   margin: 0;
   font-size: 13px;
 }
@@ -80,16 +102,16 @@
 
 .kv dd {
   margin: 0;
-  font-weight: 600;
+  font-weight: 500;
   text-align: right;
   overflow-wrap: anywhere;
 }
 
 .quote {
   padding: 8px 10px;
-  border-left: 3px solid var(--line-strong);
+  border-left: 3px solid var(--primary);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: var(--surface-2);
+  background: var(--primary-soft);
   color: var(--ink-2);
   font-size: 13px;
 }
@@ -101,9 +123,9 @@
 
 .recent-item {
   display: grid;
-  gap: 1px;
+  gap: 5px;
   width: 100%;
-  padding: 8px;
+  padding: 11px 8px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -111,7 +133,7 @@
 }
 
 .recent-item:hover {
-  background: var(--surface-3);
+  background: var(--primary-soft);
 }
 
 .recent-item.is-current {
@@ -127,7 +149,7 @@
 
 .recent-item strong {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .recent-item span {
@@ -282,7 +304,7 @@
     inset: 0;
     z-index: 45;
     display: block;
-    background: rgba(31, 26, 23, 0.32);
+    background: rgba(37, 51, 75, 0.24);
   }
 }
 

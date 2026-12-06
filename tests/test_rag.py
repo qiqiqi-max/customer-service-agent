@@ -185,7 +185,7 @@ class TestDifyKnowledge(unittest.TestCase):
                             with patch("urllib.request.urlopen", fake_urlopen):
                                 prompt, action = retrieval_knowledge(
                                     [ArkMessage(role="user", content="怎么安装？")],
-                                    {},
+                                    {"conds": [{"field": "account_id", "conds": ["100000"]}]},
                                 )
 
         self.assertEqual(len(requests), 2)
@@ -201,6 +201,13 @@ class TestDifyKnowledge(unittest.TestCase):
         captured = {}
 
         def fake_urlopen(request, timeout):
+            if request.method == "GET":
+                return FakeHTTPResponse({"doc_metadata": [
+                    {"id": "owner", "name": "account_id", "type": "string"},
+                    {"id": "visibility", "name": "visibility", "type": "string"},
+                ]})
+            if request.full_url.endswith("/documents/metadata"):
+                return FakeHTTPResponse({"result": "success"})
             captured["url"] = request.full_url
             captured["headers"] = dict(request.header_items())
             captured["body"] = json.loads(request.data.decode("utf-8"))
@@ -237,7 +244,7 @@ class TestDifyKnowledge(unittest.TestCase):
                         with patch("urllib.request.urlopen", fake_urlopen):
                             prompt, action = retrieval_knowledge(
                                 [ArkMessage(role="user", content="有没有保修？")],
-                                {},
+                                {"conds": [{"field": "account_id", "conds": ["100000"]}]},
                             )
 
         self.assertIn("没有命中可靠资料", prompt)

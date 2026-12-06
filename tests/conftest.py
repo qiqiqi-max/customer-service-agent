@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 import config
-from database import dispose_engines
+from database import dispose_engines, get_engine, init_db
+from seed_data import ensure_seed_data
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -17,6 +18,8 @@ def isolated_database():
         config.conversation_db_path = str(Path(tmp_dir) / "test.sqlite3")
         dispose_engines()
         try:
+            init_db()
+            ensure_seed_data(get_engine())
             yield
         finally:
             dispose_engines()

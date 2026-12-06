@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -14,12 +15,12 @@ import config
 import pandas as pd
 from arkitect.types.llm.model import ActionDetail, ArkMessage, ToolDetail
 from observability import elapsed_ms, log_event, monotonic
-from sqlalchemy import desc, insert, select
+from sqlalchemy import case, desc, insert, select
 from tos import TosClientV2
 from tos.exceptions import TosServerError
 from volcengine.viking_knowledgebase import VikingKnowledgeBaseService
 
-from database import faq_documents, get_engine, init_db
+from database import account_id_matches, faq_documents, get_engine, init_db
 
 logger = logging.getLogger(__name__)
 MOCK_FAQ_DIR = Path(__file__).resolve().parent / "mock_faq"
@@ -175,16 +176,21 @@ def _save_dify_faq(faq_data: pd.DataFrame, account_id: str) -> None:
             "DIFY_FAQ_DATASET_ID": "dify_faq_dataset_id",
         }
     )
-    if account_id == "":
-        account_id = "test"
+    if not account_id.strip():
+        raise ValueError("An account ID is required to save a private FAQ.")
+    dataset_id = config.dify_faq_dataset_id
+    metadata_ids = {
+        name: _ensure_dify_metadata_field(dataset_id, name)
+        for name in ("account_id", "visibility")
+    }
     for index, row in faq_data.iterrows():
         question = str(row.get("question", "")).strip()
         answer = str(row.get("answer", "")).strip()
         score = row.get("score", "")
         if not question or not answer:
             continue
-        _dify_post_json(
-            f"/datasets/{config.dify_faq_dataset_id}/document/create_by_text",
+        created = _dify_post_json(
+            f"/datasets/{dataset_id}/document/create_by_text",
             {
                 "name": f"faq_{account_id}_{index}_{question[:24]}",
                 "text": (
@@ -198,6 +204,20 @@ def _save_dify_faq(faq_data: pd.DataFrame, account_id: str) -> None:
                 "doc_language": config.dify_doc_language,
             },
         )
+        document_id = (created.get("document") or {}).get("id")
+        if not isinstance(document_id, str) or not document_id:
+            raise ValueError("Dify did not return the created document ID.")
+        # Unlabelled documents remain ineligible for FAQ retrieval if this fails.
+        _dify_post_json(
+            f"/datasets/{dataset_id}/documents/metadata",
+            {"operation_data": [{
+                "document_id": document_id,
+                "metadata_list": [
+                    {"id": metadata_ids[name], "name": name, "value": value}
+                    for name, value in (("account_id", account_id), ("visibility", "private"))
+                ],
+            }]},
+        )
 
 
 def retrieval_knowledge(
@@ -205,7 +225,7 @@ def retrieval_knowledge(
 ) -> Tuple[str, ActionDetail]:
     provider = config.knowledge_provider or "mysql"
     if provider == "dify":
-        return _retrieve_dify_knowledge(messages)
+        return _retrieve_dify_knowledge(messages, doc_filter)
     records = _search_mysql_faq(messages[-1].content if messages else "", doc_filter)
     action_detail = ActionDetail(
         name="knowledge",
@@ -220,24 +240,45 @@ def retrieval_knowledge(
     return (_format_mysql_prompt(records), action_detail)
 
 
-def _search_mysql_faq(query: str, doc_filter: dict, limit: int = 5) -> List[dict]:
-    init_db()
+def _search_mysql_faq(
+    query: str, doc_filter: dict, limit: int = 5, *, reviewed_only: bool = False,
+) -> List[dict]:
     account_id = _extract_account_id(doc_filter)
-    stmt = select(faq_documents).order_by(
-        desc(faq_documents.c.created_at),
-        desc(faq_documents.c.id),
+    if not account_id.strip() or not isinstance(query, str) or not query.strip():
+        return []
+    query = query.strip()
+    init_db()
+    stmt = select(faq_documents).where(
+        account_id_matches(faq_documents.c.account_id, account_id), faq_documents.c.status == "approved",
     )
-    if account_id:
-        stmt = stmt.where(faq_documents.c.account_id == account_id)
-    if query:
-        stmt = stmt.where(
-            (faq_documents.c.question.contains(query))
-            | (faq_documents.c.answer.contains(query))
-        )
-    stmt = stmt.limit(limit)
+    if reviewed_only:
+        stmt = stmt.where(faq_documents.c.source == "reviewed")
+    exact = stmt.where(
+        faq_documents.c.question.contains(query, autoescape=True)
+        | faq_documents.c.answer.contains(query, autoescape=True)
+    )
+    recency = (desc(faq_documents.c.created_at), desc(faq_documents.c.id))
     with get_engine().connect() as conn:
-        rows = conn.execute(stmt).mappings().all()
+        rows = conn.execute(exact.order_by(*recency).limit(limit)).mappings().all()
+        if not rows:
+            terms = _chinese_search_terms(query)
+            if len(terms) >= 2:
+                overlap = sum(case((faq_documents.c.question.contains(term, autoescape=True), 1), else_=0)
+                              for term in terms)
+                approximate = stmt.where(overlap >= 2).order_by(desc(overlap), *recency)
+                rows = conn.execute(approximate.limit(limit)).mappings().all()
     return [dict(row) for row in rows]
+
+
+def _chinese_search_terms(query: str) -> list[str]:
+    common = {"请问", "可以", "怎么", "如何", "一下", "什么", "多少", "是否", "我的", "你们", "时候"}
+    terms = dict.fromkeys(
+        word[i:i + 2]
+        for word in re.findall(r"[\u4e00-\u9fff]{2,}", query[:200])
+        for i in range(len(word) - 1)
+        if word[i:i + 2] not in common
+    )
+    return list(terms)[:24]
 
 
 def _format_mysql_prompt(records: List[dict]) -> str:
@@ -279,11 +320,24 @@ def _extract_account_id(doc_filter: dict) -> str:
     return ""
 
 
-def _retrieve_dify_knowledge(messages: List[ArkMessage]) -> Tuple[str, ActionDetail]:
+def _retrieve_dify_knowledge(
+    messages: List[ArkMessage], doc_filter: dict,
+) -> Tuple[str, ActionDetail]:
     query = messages[-1].content if messages else ""
-    product_res = _dify_retrieve(config.dify_dataset_id, query, min(config.dify_top_k, 5))
-    faq_res = _dify_retrieve(config.dify_faq_dataset_id, query, config.dify_top_k)
-    chunks = product_res + faq_res
+    account_id = _extract_account_id(doc_filter)
+    chunks = []
+    if account_id.strip():
+        product_dataset = config.dify_dataset_id
+        faq_dataset = config.dify_faq_dataset_id
+        if product_dataset and product_dataset != faq_dataset:
+            chunks.extend(_dify_retrieve(
+                product_dataset, query, min(config.dify_top_k, 5),
+                account_id=account_id, shared_product_dataset=True,
+            ))
+        if faq_dataset:
+            chunks.extend(_dify_retrieve(
+                faq_dataset, query, config.dify_top_k, account_id=account_id,
+            ))
     action_detail = ActionDetail(
         name="knowledge",
         tool_details=[
@@ -294,7 +348,10 @@ def _retrieve_dify_knowledge(messages: List[ArkMessage]) -> Tuple[str, ActionDet
             )
         ],
     )
-    return (_format_dify_prompt(chunks), action_detail)
+    reviewed = _search_mysql_faq(query, doc_filter, reviewed_only=True)
+    if reviewed:
+        action_detail.tool_details.append(ToolDetail(name="mysql_retrieval", input=query, output=reviewed))
+    return (_format_dify_prompt([*reviewed, *chunks]), action_detail)
 
 
 def _format_dify_prompt(chunks: List[dict]) -> str:
@@ -314,23 +371,89 @@ def _format_dify_prompt(chunks: List[dict]) -> str:
 """
 
 
-def _dify_retrieve(dataset_id: str, query: str, top_k: int) -> List[dict]:
-    if not dataset_id or not config.dify_api_key:
+def _dify_retrieve(
+    dataset_id: str, query: str, top_k: int, *,
+    account_id: str, shared_product_dataset: bool = False,
+) -> List[dict]:
+    if not dataset_id or not config.dify_api_key or not account_id.strip():
         return []
+    retrieval_model = {
+        "search_method": "hybrid_search",
+        "reranking_enable": False,
+        "top_k": top_k,
+        "score_threshold_enabled": config.dify_score_threshold_enabled,
+        "score_threshold": config.dify_score_threshold,
+    }
+    if not shared_product_dataset:
+        retrieval_model["metadata_filtering_conditions"] = {
+            "logical_operator": "or",
+            "conditions": [
+                {"name": "account_id", "comparison_operator": "is", "value": account_id},
+                {"name": "visibility", "comparison_operator": "is", "value": "public"},
+            ],
+        }
     payload = _dify_post_json(
         f"/datasets/{dataset_id}/retrieve",
-        {
-            "query": query,
-            "retrieval_model": {
-                "search_method": "hybrid_search",
-                "reranking_enable": False,
-                "top_k": top_k,
-                "score_threshold_enabled": config.dify_score_threshold_enabled,
-                "score_threshold": config.dify_score_threshold,
-            },
-        },
+        {"query": query, "retrieval_model": retrieval_model},
     )
-    return _normalize_dify_records(payload, dataset_id)
+    # Older Dify deployments may ignore metadata filters. Enforce ownership
+    # here as well, before results enter prompts or tool usage returned to users.
+    allowed = []
+    for record in payload.get("records") or []:
+        segment = record.get("segment") or {}
+        document = segment.get("document") or record.get("document") or {}
+        metadata = _dify_metadata_values(document.get("doc_metadata"))
+        if metadata is None:
+            continue
+        owner = metadata.get("account_id")
+        visibility = metadata.get("visibility")
+        if "account_id" in metadata:
+            permitted = isinstance(owner, str) and owner == account_id
+        else:
+            permitted = visibility == "public" or (
+                shared_product_dataset and visibility is None
+            )
+        if permitted:
+            allowed.append(record)
+    return _normalize_dify_records({"records": allowed}, dataset_id)
+
+
+def _dify_metadata_values(raw) -> dict | None:
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, list):
+        return None
+    values = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        name = item.get("name")
+        if not isinstance(name, str) or name in values:
+            return None
+        values[name] = item.get("value")
+    return values
+
+
+def _ensure_dify_metadata_field(dataset_id: str, name: str) -> str:
+    path = f"/datasets/{dataset_id}/metadata"
+    fields = _dify_request_json("GET", path).get("doc_metadata") or []
+    field = next((item for item in fields if item.get("name") == name), None)
+    if field is None:
+        try:
+            field = _dify_post_json(path, {"name": name, "type": "string"})
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (400, 409):
+                raise
+            # Another worker may have created the field after our GET.
+            fields = _dify_request_json("GET", path).get("doc_metadata") or []
+            field = next((item for item in fields if item.get("name") == name), None)
+            if field is None:
+                raise
+    if field.get("type") != "string" or not field.get("id"):
+        raise ValueError(f"Dify metadata field {name!r} must have a string type and an ID.")
+    return field["id"]
 
 
 def _normalize_dify_records(payload: dict, dataset_id: str) -> List[dict]:
@@ -353,15 +476,19 @@ def _normalize_dify_records(payload: dict, dataset_id: str) -> List[dict]:
 
 
 def _dify_post_json(path: str, body: dict) -> dict:
+    return _dify_request_json("POST", path, body)
+
+
+def _dify_request_json(method: str, path: str, body: dict | None = None) -> dict:
     url = f"{config.dify_base_url.rstrip('/')}{path}"
     request = urllib.request.Request(
         url,
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None,
         headers={
             "Authorization": f"Bearer {config.dify_api_key}",
             "Content-Type": "application/json; charset=utf-8",
         },
-        method="POST",
+        method=method,
     )
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.loads(response.read().decode("utf-8"))
