@@ -14,6 +14,7 @@ test("assigned staff, supervisor and customer complete a refund and pending FAQ 
   test.skip(!baseURL, "Requires the application and MySQL test server.");
   test.setTimeout(60_000);
   const supervisorKey = process.env.TICKET_E2E_STAFF_KEY || "test-ticket-browser-staff";
+  const account = process.env.TICKET_E2E_ACCOUNT || "100000";
   const supervisorHeaders = { "X-API-Key": supervisorKey };
   const suffix = String(Date.now());
   const order = "after-sales-order-" + suffix;
@@ -22,18 +23,18 @@ test("assigned staff, supervisor and customer complete a refund and pending FAQ 
 
   const imported = await page.request.post("/api/admin/business/import", {
     headers: supervisorHeaders,
-    data: { orders: [{ order_id: order, account_id: "100000", status: "shipped", product_name: "售后验收商品" }] },
+    data: { orders: [{ order_id: order, account_id: account, status: "shipped", product_name: "售后验收商品" }] },
   });
   expect(imported.status()).toBe(200);
   const employee = await page.request.post("/api/admin/staff", {
     headers: supervisorHeaders,
-    data: { id: "after-sales-agent-" + suffix, role: "agent", accounts: ["100000"] },
+    data: { id: "after-sales-agent-" + suffix, role: "agent", accounts: [account] },
   });
   expect(employee.status()).toBe(201);
   const agentKey = (await employee.json()).api_key;
   const candidate = await page.request.post("/api/faqs", {
     headers: { "X-API-Key": agentKey },
-    data: { account_id: "100000", question, answer: "请联系售后客服处理。", score: 5 },
+    data: { account_id: account, question, answer: "请联系售后客服处理。", score: 5 },
   });
   expect(candidate.status()).toBe(200);
 
@@ -44,7 +45,9 @@ test("assigned staff, supervisor and customer complete a refund and pending FAQ 
   await page.getByLabel("订单号（选填）").fill(order);
   await page.getByLabel("客户消息").fill(subject);
   await page.getByRole("button", { name: "发送消息" }).click();
-  await page.getByRole("button", { name: "转人工" }).click();
+  const handoff = page.getByRole("button", { name: "转人工" });
+  await expect(handoff.or(page.getByText("等待人工", { exact: true })).first()).toBeVisible();
+  if (await handoff.isVisible()) await handoff.click();
 
   const staffContext = await browser.newContext({ baseURL });
   const supervisorContext = await browser.newContext({ baseURL });

@@ -1,0 +1,68 @@
+x-app-image: &app-image
+  image: ${COMPOSE_PROJECT_NAME:-customer-service-agent}-app:local
+  build: .
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in the production environment file}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in the production environment file}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in the production environment file}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the production environment file}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP --host=127.0.0.1
+          --user="$${MYSQL_USER}" --database="$${MYSQL_DATABASE}" --connect-timeout=3
+          --execute='SELECT 1'
+      start_period: 15s
+      interval: 5s
+      timeout: 4s
+      retries: 24
+
+  migrate:
+    <<: *app-image
+    restart: "no"
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the production environment file}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    <<: *app-image
+    restart: unless-stopped
+    env_file:
+      - ${PRODUCTION_ENV_FILE:-.env.production}
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the production environment file}
+      LOG_TO_STDOUT: "true"
+      MYSQL_ROOT_PASSWORD: ""
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${APP_PORT:-8090}:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          from urllib.request import ProxyHandler, build_opener;
+          build_opener(ProxyHandler({})).open('http://127.0.0.1:8080/ready', timeout=3).close()
+      start_period: 15s
+      interval: 10s
+      timeout: 4s
+      retries: 6
+
+volumes:
+  mysql_data:

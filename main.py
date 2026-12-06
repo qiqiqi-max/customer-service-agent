@@ -12,6 +12,8 @@ from typing import AsyncIterable, List, Literal, Optional, Union
 from uuid import uuid4
 
 from volcenginesdkarkruntime import AsyncArk
+import config
+from fastapi.middleware.cors import CORSMiddleware
 from admin_api import admin_router
 from agent_tools import build_openai_tools, build_tool_executor
 from audit_store import (
@@ -24,7 +26,7 @@ from audit_store import (
     save_quality_review,
 )
 from config import api_keys, endpoint_id, language, mock_mode, refund_approver_keys
-from database import check_database, migrate_database
+from database import check_database, check_migration_head, migrate_database, production_database_url
 from conversation_store import (
     attach_conversation_metadata,
     ConversationAccessError,
@@ -754,7 +756,7 @@ async def health_check():
     }
 
 
-async def readiness_check():
+async def readiness_check(request: Request):
     checks = {
         "conversation_store": True,
     }
@@ -764,7 +766,11 @@ async def readiness_check():
         await asyncio.to_thread(check_database)
     except Exception as exc:
         checks["conversation_store"] = False
-        errors["conversation_store"] = str(exc)
+        if request.app.state.runtime_environment == "production":
+            errors["conversation_store"] = "Database is unavailable."
+            log_event("health.readiness_failed", level="warning", error_type=type(exc).__name__)
+        else:
+            errors["conversation_store"] = str(exc)
 
     if not all(checks.values()):
         raise HTTPException(
@@ -1133,8 +1139,11 @@ def configure_runtime() -> None:
 
 
 def create_server() -> BotServer:
+    profile = config.runtime_environment()
     staff_access = parse_staff_access(os.getenv("STAFF_ACCESS_JSON", ""))
     customer_access = parse_customer_access(os.getenv("CUSTOMER_ACCESS_JSON", ""))
+    if profile == "production":
+        _validate_production(staff_access)
     if customer_access:
         if staff_access is None:
             raise ValueError("CUSTOMER_ACCESS_JSON requires STAFF_ACCESS_JSON.")
@@ -1164,6 +1173,12 @@ def create_server() -> BotServer:
             ),
         },
     )
+    server.app.state.runtime_environment = profile
+    if profile == "production":
+        # The production frontend and API share an origin.
+        server.app.user_middleware = [
+            middleware for middleware in server.app.user_middleware if middleware.cls is not CORSMiddleware
+        ]
     server.app.state.staff_access = staff_access
     server.app.state.customer_access = customer_access
     server.app.state.ticket_agent = generate_ticket_reply
@@ -1176,6 +1191,14 @@ def create_server() -> BotServer:
     ]
     register_routes(server)
     return server
+
+
+def _validate_production(staff_access) -> None:
+    if not staff_access:
+        raise ValueError("Production requires individual staff credentials in STAFF_ACCESS_JSON.")
+    if config.mock_mode or config.business_data_provider.strip().lower() == "mock":
+        raise ValueError("Production cannot enable mock mode or the mock business provider.")
+    production_database_url()
 
 
 def register_routes(server: BotServer) -> BotServer:
@@ -1378,7 +1401,10 @@ def run_server() -> None:
             level="warning",
             message="API_KEYS and REFUND_APPROVER_KEYS are empty; business and refund approval endpoints are unauthenticated.",
         )
-    migrate_database()
+    if config.runtime_environment() == "production":
+        check_migration_head()
+    else:
+        migrate_database()
     port = os.getenv("_FAAS_RUNTIME_PORT")
     server.run(app=server.app, port=int(port) if port else 8080, host="0.0.0.0")
 

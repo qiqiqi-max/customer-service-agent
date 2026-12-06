@@ -1,7 +1,11 @@
 .venv/
 __pycache__/
 *.pyc
+.env
 .env.local
+.env.production
+.env.production.*
+!.env.production.example
 data/*.sqlite3
 logs/
 output/

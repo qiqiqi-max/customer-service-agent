@@ -86,3 +86,87 @@ jobs:
         run: npx playwright install --with-deps --only-shell chromium
       - name: Run workbench browser tests
         run: npm run test:e2e
+
+  delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: csa-delivery-ci
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up a disposable deployment
+        run: |
+          file="$RUNNER_TEMP/csa-delivery.env"
+          cat > "$file" <<'EOF'
+          MYSQL_DATABASE=csa_delivery
+          MYSQL_USER=delivery_app
+          MYSQL_PASSWORD=ci_delivery_database_only
+          MYSQL_ROOT_PASSWORD=ci_delivery_root_only
+          DATABASE_URL=mysql+pymysql://delivery_app:ci_delivery_database_only@db:3306/csa_delivery?charset=utf8mb4
+          APP_PORT=18090
+          APP_ENV=production
+          MOCK_MODE=false
+          BUSINESS_DATA_PROVIDER=mysql
+          KNOWLEDGE_PROVIDER=mysql
+          STAFF_ACCESS_JSON='[{"id":"delivery-admin","api_key":"ci-delivery-manager-key","accounts":["delivery-account"],"can_manage":true,"can_approve_refunds":true,"can_review_faq":true}]'
+          CUSTOMER_ACCESS_JSON='[{"account_id":"delivery-account","api_key":"ci-delivery-customer-key"}]'
+          EOF
+          printf 'PRODUCTION_ENV_FILE=%s\n' "$file" >> "$GITHUB_ENV"
+      - name: Build, migrate and start with Compose
+        run: |
+          docker compose --env-file "$PRODUCTION_ENV_FILE" config --quiet
+          docker compose --env-file "$PRODUCTION_ENV_FILE" up --build --wait --wait-timeout 180
+      - name: Verify production readiness and account boundaries
+        run: |
+          python3 - <<'PY'
+          import json
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          def call(path, headers=None, payload=None):
+              request = Request("http://127.0.0.1:18090" + path, headers=headers or {},
+                                data=json.dumps(payload).encode() if payload is not None else None)
+              if payload is not None:
+                  request.add_header("Content-Type", "application/json")
+              try:
+                  with urlopen(request, timeout=5) as response:
+                      return response.status, json.load(response)
+              except HTTPError as error:
+                  return error.code, None
+
+          staff = {"X-API-Key": "ci-delivery-manager-key"}
+          assert call("/ready")[1]["checks"]["conversation_store"] is True
+          assert call("/api/admin/staff")[0] == 401
+          assert call("/api/admin/staff", staff)[0] == 200
+          assert call("/api/support/after-sales", staff)[1]["can_approve_refunds"] is True
+          assert call("/api/customer/tickets", {"X-Customer-Key": "ci-delivery-customer-key"})[0] == 200
+          status, counts = call("/api/admin/business/import", staff, {"products": [
+              {"language": "zh", "name": "delivery-smoke-product", "description": "CI fixture", "cover_image": ""}
+          ]})
+          assert status == 200 and counts["products"] == 1
+          PY
+      - name: Back up and restore into an empty schema
+        run: |
+          docker compose --env-file "$PRODUCTION_ENV_FILE" exec -T db sh -c \
+            'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' <<'SQL'
+          CREATE DATABASE csa_delivery_restore CHARACTER SET utf8mb4;
+          GRANT ALL PRIVILEGES ON csa_delivery_restore.* TO 'delivery_app'@'%';
+          SQL
+          python3 -m tools.mysql_backup --compose --env-file "$PRODUCTION_ENV_FILE" \
+            backup --database csa_delivery --output "$RUNNER_TEMP/delivery.sql"
+          python3 -m tools.mysql_backup --compose --env-file "$PRODUCTION_ENV_FILE" \
+            restore --database csa_delivery_restore --input "$RUNNER_TEMP/delivery.sql"
+          result="$(docker compose --env-file "$PRODUCTION_ENV_FILE" exec -T db sh -c \
+            'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --user="$MYSQL_USER" --batch --skip-column-names' <<'SQL'
+          SELECT (SELECT version_num FROM csa_delivery_restore.alembic_version)
+              = (SELECT version_num FROM csa_delivery.alembic_version)
+              AND (SELECT COUNT(*) FROM csa_delivery_restore.products WHERE name='delivery-smoke-product') = 1;
+          SQL
+          )"
+          test "$result" = "1"
+      - name: Stop the disposable deployment
+        if: always()
+        run: |
+          if [ -f "$PRODUCTION_ENV_FILE" ]; then
+            docker compose --env-file "$PRODUCTION_ENV_FILE" down --volumes --remove-orphans
+          fi

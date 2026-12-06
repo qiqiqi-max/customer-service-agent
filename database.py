@@ -11,6 +11,8 @@ from typing import Any, Awaitable, Callable, ParamSpec, TypeVar
 
 from alembic import command
 from alembic.config import Config as AlembicConfig
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -27,7 +29,8 @@ from sqlalchemy import (
     event,
 )
 from sqlalchemy.pool import NullPool
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 import config
 from seed_data import ensure_seed_data
@@ -294,6 +297,8 @@ _init_lock = threading.Lock()
 
 
 def init_db() -> None:
+    if config.runtime_environment() == "production":
+        return
     """Create tables once; only explicit demo modes populate starter data."""
     url = get_database_url()
     if url in _initialized_urls:
@@ -317,9 +322,37 @@ def write_transaction():
         yield conn
 
 
+def production_database_url() -> str:
+    configured = config.database_url.strip()
+    try:
+        url = make_url(configured)
+    except ArgumentError:
+        raise ValueError("Production requires a MySQL DATABASE_URL for an explicit database.") from None
+    if url.get_backend_name() not in {"mysql", "mariadb"} or not url.database:
+        raise ValueError("Production requires a MySQL DATABASE_URL for an explicit database.")
+    return configured
+
+
+def _migration_config() -> AlembicConfig:
+    directory = Path(__file__).resolve().parent
+    settings = AlembicConfig(str(directory / "alembic.ini"))
+    settings.set_main_option("script_location", str(directory / "alembic"))
+    return settings
+
+
 def migrate_database() -> None:
-    alembic_config = AlembicConfig(str(Path(__file__).resolve().parent / "alembic.ini"))
-    command.upgrade(alembic_config, "head")
+    command.upgrade(_migration_config(), "head")
+
+
+def check_migration_head() -> None:
+    expected = set(ScriptDirectory.from_config(_migration_config()).get_heads())
+    try:
+        with get_engine().connect() as connection:
+            actual = set(MigrationContext.configure(connection).get_current_heads())
+    except SQLAlchemyError:
+        raise RuntimeError("Cannot verify the database migration state.") from None
+    if actual != expected:
+        raise RuntimeError("Database migration is required before launching the production app.")
 
 
 def check_database() -> None:

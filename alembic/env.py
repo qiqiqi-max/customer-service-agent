@@ -4,7 +4,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 import config as app_config
-from database import metadata
+from database import metadata, production_database_url
 
 
 alembic_config = context.config
@@ -15,6 +15,8 @@ target_metadata = metadata
 
 
 def _database_url() -> str:
+    if app_config.runtime_environment() == "production":
+        return production_database_url()
     configured = app_config.database_url.strip()
     if configured:
         return configured

@@ -288,3 +288,5 @@ Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `
 ## 部署说明
 
 项目以本地 MySQL + 本地前后端启动为部署方式，按上面「本地启动」的步骤运行即可。
+
+正式环境使用 Docker Compose 构建并启动 MySQL、迁移任务与应用。首次部署、升级、HTTPS 入口和验收见 [正式部署说明](docs/production_delivery.md)。数据保护和故障恢复见 [MySQL 备份恢复手册](docs/mysql_backup.md)。

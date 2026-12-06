@@ -165,3 +165,21 @@ def test_mysql_two_tickets_link_one_active_refund(mysql, monkeypatch):
         assert len(ids) == 1
         with engine.connect() as conn:
             assert conn.scalar(text("SELECT count(*) FROM refund_requests WHERE order_id=:order"), {"order": order_id}) == 1
+
+
+def test_mysql_production_factory_serves_current_schema_with_scoped_access(mysql, monkeypatch):
+    from production_app import create_app
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("STAFF_ACCESS_JSON", json.dumps([{
+        "id": "delivery-test", "api_key": "isolated-delivery-test-key", "accounts": ["delivery-account"],
+        "can_manage": True,
+    }]))
+    monkeypatch.setenv("CUSTOMER_ACCESS_JSON", json.dumps([{
+        "account_id": "delivery-account", "api_key": "isolated-delivery-customer-key",
+    }]))
+    with TestClient(create_app()) as client:
+        assert client.get("/ready").json()["status"] == "ready"
+        assert client.get("/api/admin/staff").status_code == 401
+        assert client.get("/api/admin/staff", headers={"X-API-Key": "isolated-delivery-test-key"}).status_code == 200
+        assert client.get("/api/customer/tickets", headers={"X-Customer-Key": "isolated-delivery-customer-key"}).status_code == 200

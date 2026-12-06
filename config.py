@@ -14,6 +14,14 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 
+
+def runtime_environment() -> str:
+    profile = os.getenv("APP_ENV", "development").strip().lower()
+    if profile not in {"development", "test", "production"}:
+        raise ValueError("APP_ENV must be development, test, or production.")
+    return profile
+
+
 ak = os.getenv("VOLC_ACCESSKEY", "")
 sk = os.getenv("VOLC_SECRETKEY", "")
 ark_api_key = os.getenv("ARK_API_KEY", "")
