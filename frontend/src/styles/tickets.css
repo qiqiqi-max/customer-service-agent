@@ -181,7 +181,8 @@
   border-top: 1px solid var(--line);
 }
 
-.ticket-composer textarea {
+.ticket-composer textarea,
+.refund-review textarea {
   width: 100%;
   min-height: 72px;
   padding: 8px 10px;
@@ -191,6 +192,86 @@
 }
 
 .ticket-error {
+  color: var(--danger);
+}
+
+.refund-progress,
+.after-sales-entry,
+.refund-review {
+  display: grid;
+  gap: 10px;
+}
+
+.refund-progress,
+.after-sales-entry {
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.after-sales-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.refund-heading,
+.refund-facts {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.refund-heading {
+  justify-content: space-between;
+}
+
+.refund-heading h3 {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.refund-facts,
+.refund-notes {
+  margin: 0;
+  font-size: 13px;
+}
+
+.refund-facts dt,
+.refund-notes dt,
+.refund-execution-notice {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.refund-facts dd,
+.refund-notes dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.refund-notes {
+  display: grid;
+  gap: 8px;
+}
+
+.refund-notes dd {
+  white-space: pre-wrap;
+}
+
+.refund-status.is-pending_approval {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.refund-status.is-executed {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.refund-status.is-failed {
+  background: var(--danger-soft);
   color: var(--danger);
 }
 

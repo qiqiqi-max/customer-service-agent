@@ -1,15 +1,31 @@
 import { useEffect, useState } from "react";
 import { ticketsApi } from "../api/tickets";
-import type { SupportTicket, TicketListResponse } from "../api/tickets";
+import type { CustomerTicket, StaffTicket, TicketListResponse } from "../api/tickets";
 
 export const TICKET_PAGE_SIZE = 20;
 
+type TicketFeed<T> = {
+  list: TicketListResponse | null;
+  ticket: T | null;
+  error: string;
+  update(ticket: T): void;
+  refresh(): void;
+};
+
+export function useTicketFeed(
+  customerKey: null, status: "active" | "closed", selectedId: string | null,
+  page: number, mutating: boolean
+): TicketFeed<StaffTicket>;
+export function useTicketFeed(
+  customerKey: string, status: "active" | "closed", selectedId: string | null,
+  page: number, mutating: boolean
+): TicketFeed<CustomerTicket>;
 export function useTicketFeed(
   customerKey: string | null, status: "active" | "closed", selectedId: string | null,
   page: number, mutating: boolean
-) {
+): TicketFeed<CustomerTicket | StaffTicket> {
   const [list, setList] = useState<TicketListResponse | null>(null);
-  const [detail, setDetail] = useState<SupportTicket | null>(null);
+  const [detail, setDetail] = useState<CustomerTicket | StaffTicket | null>(null);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
 

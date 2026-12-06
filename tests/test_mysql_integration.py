@@ -16,7 +16,8 @@ from sqlalchemy.engine import make_url
 
 import config
 import main
-from tests.test_support_tickets import AGENT, TEAMMATE, configure_ticket_access, create_ticket
+from tests.test_after_sales_api import linked_ticket
+from tests.test_support_tickets import ACCOUNT, AGENT, TEAMMATE, configure_ticket_access, create_ticket
 from conversation_store import ensure_conversation
 from data.orders import get_all_orders
 from data.refunds import RefundError, approve_refund, create_refund_request, execute_refund
@@ -138,3 +139,29 @@ def test_mysql_concurrent_staff_claims_have_one_winner(mysql, monkeypatch):
                 "SELECT status, assignee_id FROM support_tickets WHERE conversation_id = :id"
             ), {"id": ticket["id"]}).one()
         assert tuple(record) == ("assigned", winner)
+
+
+def test_mysql_two_tickets_link_one_active_refund(mysql, monkeypatch):
+    from ticket_store import create_ticket as persist_ticket
+
+    engine, _ = mysql
+    configure_ticket_access(monkeypatch)
+    order_id = "mysql-after-sales-race"
+    first = linked_ticket(order_id)
+    second, _ = persist_ticket(ACCOUNT, "同一订单的另一个工单", order_id)
+    with TestClient(main.create_server().app) as client:
+        for ticket_id in (first, second):
+            assert client.post(f"/api/support/tickets/{ticket_id}/claim", headers=AGENT).status_code == 200
+        gate = Barrier(2)
+
+        def apply(ticket_id):
+            gate.wait(timeout=5)
+            return client.post(f"/api/support/tickets/{ticket_id}/refund", headers=AGENT, json={"reason": "订单售后"})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(apply, (first, second)))
+        assert [response.status_code for response in results] == [200, 200]
+        ids = {response.json()["refund"]["id"] for response in results}
+        assert len(ids) == 1
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM refund_requests WHERE order_id=:order"), {"order": order_id}) == 1

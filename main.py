@@ -681,6 +681,7 @@ async def quality_reviews(
 async def faq_candidates(
     account_id: str = Depends(scoped_account_query),
     limit: int = Query(50, ge=1, le=100),
+    candidate_id: int | None = Query(None, ge=1),
     staff: StaffPrincipal | None = Depends(require_api_key),
 ):
     return {
@@ -689,6 +690,7 @@ async def faq_candidates(
             list_faq_candidates,
             account_id=account_id,
             limit=limit,
+            candidate_id=candidate_id,
         ),
     }
 

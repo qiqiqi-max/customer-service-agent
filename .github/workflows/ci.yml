@@ -65,7 +65,7 @@ jobs:
         env:
           TEST_TICKET_MYSQL_URL: mysql+pymysql://csa_test:csa_test@127.0.0.1:${{ job.services.mysql.ports[3306] }}/csa_test
           TICKET_E2E_BASE_URL: http://127.0.0.1:4187
-        run: npm run test:e2e -- e2e/support-tickets.spec.ts e2e/admin-live.spec.ts --workers=1
+        run: npm run test:e2e -- e2e/support-tickets.spec.ts e2e/admin-live.spec.ts e2e/after-sales-live.spec.ts --workers=1
 
   frontend:
     runs-on: ubuntu-latest

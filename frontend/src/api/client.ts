@@ -143,9 +143,9 @@ export const api = {
     request<{ reviews: QualityReviewRecord[]; total?: number }>(
       `/api/quality-reviews?account_id=${encodeURIComponent(accountId)}${conversationId ? `&conversation_id=${encodeURIComponent(conversationId)}` : ""}&limit=${limit}`
     ),
-  faqCandidates: (accountId: string, limit = 50) =>
+  faqCandidates: (accountId: string, { limit = 50, candidateId }: { limit?: number; candidateId?: number } = {}) =>
     request<{ candidates: FAQCandidateRecord[]; can_review: boolean }>(
-      `/api/faq-candidates?account_id=${encodeURIComponent(accountId)}&limit=${limit}`
+      `/api/faq-candidates?account_id=${encodeURIComponent(accountId)}&limit=${limit}${candidateId === undefined ? "" : `&candidate_id=${candidateId}`}`
     ),
   reviewFaq: (accountId: string, candidateId: number, review: FAQReview) =>
     request<FAQCandidateRecord>(`/api/faq-candidates/${candidateId}/review`, {
@@ -217,10 +217,10 @@ export const api = {
     }),
   refundDetail: (refundId: string, accountId: string) =>
     request<RefundRecord>(`/api/refunds/${encodeURIComponent(refundId)}?account_id=${encodeURIComponent(accountId)}`),
-  refundAction: (refundId: string, action: RefundAction, accountId: string) =>
+  refundAction: (refundId: string, action: RefundAction, accountId: string, apiKey = approverKeyOrFallback()) =>
     request<RefundRecord>(`/api/refunds/${encodeURIComponent(refundId)}/${action}`, {
       method: "POST",
       body: { account_id: accountId },
-      apiKey: approverKeyOrFallback()
+      apiKey
     })
 };

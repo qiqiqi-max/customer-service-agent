@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from contextlib import contextmanager
 from functools import lru_cache, wraps
 from pathlib import Path
 from typing import Any, Awaitable, Callable, ParamSpec, TypeVar
@@ -100,6 +101,10 @@ refund_requests = Table(
     Column("approved_by", String(100), nullable=True),
     Column("rejected_by", String(100), nullable=True),
     Column("executed_by", String(100), nullable=True),
+    Column("requested_by", String(100), nullable=True),
+    Column("reviewed_by", String(100), nullable=True),
+    Column("reviewed_at", BigInteger, nullable=True),
+    Column("review_note", Text, nullable=True),
 )
 
 tracking_events = Table(
@@ -148,6 +153,13 @@ support_tickets = Table(
     Column("handoff_reason", String(32), nullable=True),
     Column("closed_by", String(100), nullable=True),
     Column("closed_at", BigInteger, nullable=True),
+    Column(
+        "refund_id",
+        String(100),
+        ForeignKey("refund_requests.id", name="fk_support_tickets_refund_id"),
+        nullable=True,
+        index=True,
+    ),
 )
 
 
@@ -294,6 +306,15 @@ def init_db() -> None:
         if config.mock_mode or config.business_data_provider == "mock":
             ensure_seed_data(engine)
         _initialized_urls.add(url)
+
+
+@contextmanager
+def write_transaction():
+    init_db()
+    with get_engine().begin() as conn:
+        if conn.dialect.name == "sqlite":
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        yield conn
 
 
 def migrate_database() -> None:

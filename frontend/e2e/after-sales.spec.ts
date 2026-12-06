@@ -1,0 +1,256 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+
+const createdAt = 1785956000;
+const ticket = {
+  id: "ticket-1", account_id: "customer-9", title: "核对重复下单", status: "assigned",
+  order_id: "order-9", assignee_id: "staff-1", closed_by: null, handoff_reason: null,
+  updated_at: createdAt, messages: []
+};
+const refund = {
+  id: "refund-1", account_id: "customer-9", ticket_id: "ticket-1", order_id: "order-9",
+  status: "pending_approval", reason: "客户重复付款", requested_by: "staff-1", approved_by: null,
+  rejected_by: null, executed_by: null, failure_reason: null, reviewed_by: null, reviewed_at: null,
+  review_note: null, created_at: createdAt, updated_at: createdAt
+};
+const flags = { can_approve_refunds: true, can_review_faq: true, refund_supported: true };
+
+test.beforeEach(async ({ page }) => {
+  await page.route(url => url.pathname.startsWith("/api/"), route => route.abort());
+  await page.route("**/health", route => route.fulfill({ json: { status: "ok" } }));
+  await page.route("**/api/products", route => route.fulfill({ json: { products: [] } }));
+  await page.route("**/api/conversations?*", route => route.fulfill({ json: { conversations: [], total: 0 } }));
+  await page.addInitScript(() => {
+    sessionStorage.setItem("csa.apiKey", "current-staff-key");
+    sessionStorage.setItem("csa.refundApproverKey", "different-legacy-approver-key");
+    sessionStorage.setItem("csa.customerKey", "customer-key");
+  });
+});
+
+async function openAfterSales(page: Page) {
+  await page.goto("/workbench");
+  await page.getByRole("navigation").getByRole("button", { name: "售后待办" }).click({ timeout: 3000 });
+}
+
+test("assigned staff apply with a reason and see the persisted refund after reopening the ticket", async ({ page }) => {
+  let requested = false;
+  let staffId = "different-staff";
+  await page.route("**/api/support/tickets?*", route => route.fulfill({ json: {
+    tickets: [ticket], staff_id: staffId
+  } }));
+  await page.route("**/api/support/tickets/ticket-1", route => route.fulfill({ json: {
+    ...ticket, refund_supported: true, refund: requested ? refund : null
+  } }));
+  await page.route("**/api/support/tickets/ticket-1/refund", route => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["x-api-key"]).toBe("current-staff-key");
+    expect(route.request().postDataJSON()).toEqual({ reason: "客户重复付款" });
+    requested = true;
+    return route.fulfill({ json: { refund } });
+  });
+
+  await page.goto("/workbench");
+  await page.getByRole("navigation").getByRole("button", { name: "客服待办" }).click();
+  await page.getByRole("button", { name: /核对重复下单/ }).click();
+  await expect(page.getByRole("heading", { name: ticket.title })).toBeVisible();
+  await expect(page.getByRole("button", { name: "提交退款申请" })).toHaveCount(0);
+  staffId = "staff-1";
+  await page.getByRole("button", { name: "刷新工单" }).click();
+  await expect(page.getByRole("button", { name: "提交退款申请" })).toBeDisabled({ timeout: 3000 });
+  await page.getByLabel("退款原因").fill("  客户重复付款  ");
+  await page.getByRole("button", { name: "提交退款申请" }).click();
+  const progress = page.getByRole("region", { name: "退款进度" });
+  await expect(progress).toContainText("待审批");
+  await expect(progress).toContainText("客户重复付款");
+  await expect(page.getByRole("button", { name: "提交退款申请" })).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("navigation").getByRole("button", { name: "客服待办" }).click();
+  await page.getByRole("button", { name: /核对重复下单/ }).click();
+  await expect(progress).toContainText("待审批");
+});
+
+test("customer sees the current local refund status in the ticket without staff audit details", async ({ page }) => {
+  await page.route("**/api/customer/tickets?*", route => route.fulfill({ json: {
+    tickets: [{ ...ticket, assignee_id: undefined }]
+  } }));
+  let status = "failed";
+  await page.route("**/api/customer/tickets/ticket-1", route => {
+    expect(route.request().headers()["x-customer-key"]).toBe("customer-key");
+    expect(route.request().headers()["x-api-key"]).toBeUndefined();
+    return route.fulfill({ json: {
+      ...ticket, assignee_id: undefined,
+      refund: { ...refund, status, failure_reason: "仅供内部使用的错误", review_note: "仅供内部使用的复核记录" }
+    } });
+  });
+
+  await page.goto("/customer");
+  const progress = page.getByRole("region", { name: "退款进度" });
+  await expect(progress).toContainText("退款处理失败", { timeout: 3000 });
+  await expect(progress).not.toContainText("客户重复付款");
+  await expect(progress).not.toContainText("staff-1");
+  await expect(progress).not.toContainText(/仅供内部使用/);
+  await expect(page.getByRole("button", { name: "提交退款申请" })).toHaveCount(0);
+  status = "executed";
+  await expect(progress).toContainText("本地订单已标记为已退款");
+  await expect(progress).toContainText("支付渠道到账状态请以实际记录为准");
+});
+
+test("supervisor uses the current staff identity to approve, execute and reject scoped refunds", async ({ page }) => {
+  let first = "pending_approval";
+  let second = "pending_approval";
+  await page.route("**/api/support/after-sales?*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("offset")).toBe("0");
+    expect(query.get("limit")).toBe("20");
+    expect(route.request().headers()["x-api-key"]).toBe("current-staff-key");
+    const active = query.get("status") === "active";
+    const refunds = [
+      { ...refund, status: first },
+      { ...refund, id: "refund-2", order_id: "order-10", status: second }
+    ].filter(item => active === !["executed", "rejected"].includes(item.status));
+    return route.fulfill({ json: { ...flags, refunds, faq_candidates: [] } });
+  });
+  await page.route("**/api/refunds/refund-*/*", route => {
+    const action = new URL(route.request().url()).pathname.split("/").slice(-2).join("/");
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["x-api-key"]).toBe("current-staff-key");
+    expect(route.request().postDataJSON()).toEqual({ account_id: "customer-9" });
+    if (action === "refund-1/approve") first = "approved";
+    else if (action === "refund-1/execute") first = "executed";
+    else if (action === "refund-2/reject") second = "rejected";
+    else throw new Error("Unexpected refund action");
+    return route.fulfill({ json: { ...refund, status: action.endsWith("/reject") ? second : first } });
+  });
+
+  await openAfterSales(page);
+  const firstRow = page.getByRole("listitem").filter({ hasText: "order-9" });
+  const secondRow = page.getByRole("listitem").filter({ hasText: "order-10" });
+  await firstRow.getByRole("button", { name: "批准退款" }).click();
+  await expect(firstRow).toContainText("已批准");
+  await firstRow.getByRole("button", { name: "执行退款" }).click();
+  await expect(firstRow).toHaveCount(0);
+  await secondRow.getByRole("button", { name: "拒绝退款" }).click();
+  await expect(secondRow).toHaveCount(0);
+  await page.getByRole("button", { name: "处理历史" }).click();
+  await expect(firstRow).toContainText("本地订单已标记为已退款");
+  await expect(firstRow).toContainText("支付渠道到账状态请以实际记录为准");
+  await expect(secondRow).toContainText("已拒绝");
+  await expect(page.getByRole("button", { name: /批准退款|执行退款|拒绝退款/ })).toHaveCount(0);
+});
+
+test("a failed execution refreshes the queue and a typed review moves it to history", async ({ page }) => {
+  const note = "已经核对本地订单状态".repeat(65);
+  let row = { ...refund, status: "approved", failure_reason: null as string | null,
+    reviewed_at: null as number | null, reviewed_by: null as string | null, review_note: null as string | null };
+  await page.route("**/api/support/after-sales?*", route => {
+    const active = new URL(route.request().url()).searchParams.get("status") === "active";
+    return route.fulfill({ json: { ...flags, refunds: active === !row.reviewed_at ? [row] : [], faq_candidates: [] } });
+  });
+  await page.route("**/api/refunds/refund-1/execute", route => {
+    row = { ...row, status: "failed", failure_reason: "订单状态无法更新" };
+    return route.fulfill({ status: 409, json: { detail: row.failure_reason } });
+  });
+  await page.route("**/api/support/after-sales/refunds/refund-1/review-failure", route => {
+    expect(route.request().postDataJSON()).toEqual({ note });
+    row = { ...row, reviewed_at: createdAt, reviewed_by: "supervisor-1", review_note: note };
+    return route.fulfill({ json: { refund: row } });
+  });
+
+  await openAfterSales(page);
+  await page.getByRole("button", { name: "执行退款" }).click();
+  await expect(page.getByRole("listitem")).toContainText("退款处理失败");
+  await expect(page.getByRole("listitem")).toContainText("订单状态无法更新");
+  await expect(page.getByRole("button", { name: "确认复核" })).toBeDisabled();
+  await page.getByLabel("复核说明").fill(` ${note} `);
+  await page.getByRole("button", { name: "确认复核" }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+  await page.getByRole("button", { name: "处理历史" }).click();
+  await expect(page.getByRole("listitem")).toContainText(note);
+  await expect(page.getByRole("listitem")).toContainText("supervisor-1");
+  await expect(page.getByRole("button", { name: "确认复核" })).toHaveCount(0);
+});
+
+test("FAQ action opens the actual review editor for the candidate's customer account", async ({ page }) => {
+  const candidate = { id: 7, account_id: "customer-9", question: "怎样查物流？", answer: "请查订单。", created_at: createdAt,
+    score: 5, status: "pending_review" };
+  await page.route("**/api/support/after-sales?*", route => route.fulfill({ json: {
+    ...flags, refunds: [], faq_candidates: [{
+      id: candidate.id, account_id: candidate.account_id, question: candidate.question, created_at: candidate.created_at
+    }]
+  } }));
+  await page.route("**/api/quality-reviews?*", route => route.fulfill({ json: { reviews: [] } }));
+  await page.route("**/api/faq-candidates?*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("account_id")).toBe(candidate.account_id);
+    expect(query.get("candidate_id")).toBe("7");
+    return route.fulfill({ json: { candidates: [candidate], can_review: true } });
+  });
+  await page.route("**/api/faq-candidates/7/review", route => {
+    expect(route.request().postDataJSON()).toEqual({
+      action: "publish", question: "怎样查物流？", answer: "在订单详情查看物流。", account_id: "customer-9"
+    });
+    candidate.status = "published";
+    return route.fulfill({ json: candidate });
+  });
+
+  await openAfterSales(page);
+  await page.getByRole("listitem").filter({ hasText: candidate.question }).getByRole("button", { name: "前往审核" }).click();
+  await expect(page.getByRole("heading", { name: "质检复盘" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "客户账号" })).toHaveValue("customer-9");
+  await page.getByRole("textbox", { name: "答案" }).fill("在订单详情查看物流。");
+  await page.getByRole("button", { name: "批准并发布" }).click();
+  await expect(page.getByText("已发布", { exact: true })).toBeVisible();
+});
+
+test("an earlier review response leaves another focused FAQ from the same account open", async ({ page }) => {
+  const first = { id: 7, account_id: "100000", question: "怎样查物流？", answer: "请查订单。", created_at: createdAt,
+    score: 5, status: "pending_review" };
+  const second = { ...first, id: 8, question: "在哪里看签收信息？" };
+  let releaseReview!: () => void;
+  let releaseSecond!: () => void;
+  const postReply = new Promise<void>(resolve => { releaseReview = resolve; });
+  const secondReply = new Promise<void>(resolve => { releaseSecond = resolve; });
+  await page.route("**/api/support/after-sales?*", route => route.fulfill({ json: {
+    ...flags, refunds: [], faq_candidates: [first, second].map(({ id, account_id, question, created_at }) =>
+      ({ id, account_id, question, created_at }))
+  } }));
+  await page.route("**/api/quality-reviews?*", route => route.fulfill({ json: { reviews: [] } }));
+  await page.route("**/api/faq-candidates?*", async route => {
+    const isSecond = new URL(route.request().url()).searchParams.get("candidate_id") === "8";
+    if (isSecond) await secondReply;
+    await route.fulfill({ json: { candidates: [isSecond ? second : first], can_review: true } });
+  });
+  await page.route("**/api/faq-candidates/7/review", async route => {
+    await postReply;
+    first.status = "published";
+    await route.fulfill({ json: first });
+  });
+
+  await openAfterSales(page);
+  const openCandidate = (question: string) => page.getByRole("listitem").filter({ hasText: question })
+    .getByRole("button", { name: "前往审核" }).click();
+  await openCandidate(first.question);
+  const reviewSent = page.waitForRequest("**/api/faq-candidates/7/review");
+  await page.getByRole("button", { name: "批准并发布" }).click();
+  await reviewSent;
+  await page.getByRole("navigation").getByRole("button", { name: "售后待办" }).click();
+  const secondRequested = page.waitForRequest(request => new URL(request.url()).searchParams.get("candidate_id") === "8");
+  await openCandidate(second.question);
+  await secondRequested;
+  const reviewFinished = page.waitForResponse("**/api/faq-candidates/7/review");
+  releaseReview();
+  await (await reviewFinished).finished();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  releaseSecond();
+  await expect(page.getByRole("textbox", { name: "问题" })).toHaveValue(second.question);
+});
+
+test("queue role flags hide approval and FAQ review actions for non-reviewers", async ({ page }) => {
+  await page.route("**/api/support/after-sales?*", route => route.fulfill({ json: {
+    can_approve_refunds: false, can_review_faq: false, refund_supported: true,
+    refunds: [refund], faq_candidates: [{ id: 7, account_id: "customer-9", question: "怎样查物流？", created_at: createdAt }]
+  } }));
+  await openAfterSales(page);
+  await expect(page.getByRole("listitem").filter({ hasText: "order-9" })).toContainText("待审批");
+  await expect(page.getByRole("button", { name: /批准退款|执行退款|拒绝退款|前往审核/ })).toHaveCount(0);
+});

@@ -2,7 +2,8 @@ import { RotateCcw, Send } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { ticketsApi } from "../api/tickets";
-import type { SupportTicket } from "../api/tickets";
+import type { StaffTicket } from "../api/tickets";
+import { RefundAudit, RefundProgress } from "../components/RefundProgress";
 import { TicketList, TicketStatusLabel, TicketThread } from "../components/TicketThread";
 import { useTicketFeed } from "../lib/useTicketFeed";
 
@@ -11,16 +12,20 @@ export function SupportQueueView() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [draft, setDraft] = useState("");
+  const [refundReason, setRefundReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const feed = useTicketFeed(null, status, selectedId, page, busy);
   const ticket = feed.ticket;
   const canClaim = ticket?.status === "open" || ticket?.status === "waiting";
-  const ownsTicket = ticket?.status === "assigned" && ticket.assignee_id === feed.list?.staff_id;
+  const ownsTicket = ticket?.status === "assigned" && !!ticket.assignee_id && ticket.assignee_id === feed.list?.staff_id;
+  const canRequestRefund = ownsTicket && !!ticket.order_id && !ticket.refund
+    && ticket.refund_supported === true;
 
   function select(id: string | null) {
     setSelectedId(id);
     setDraft("");
+    setRefundReason("");
     setError("");
   }
 
@@ -30,7 +35,7 @@ export function SupportQueueView() {
     select(null);
   }
 
-  async function mutate(action: () => Promise<SupportTicket>, clearDraft = false) {
+  async function mutate(action: () => Promise<StaffTicket>, clearDraft = false) {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -49,6 +54,16 @@ export function SupportQueueView() {
     if (ticket && draft.trim() && ownsTicket) {
       void mutate(() => ticketsApi.reply(ticket.id, draft.trim()), true);
     }
+  }
+
+  function requestRefund(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!ticket || !canRequestRefund || !refundReason.trim()) return;
+    void mutate(async () => {
+      const { refund } = await ticketsApi.requestRefund(ticket.id, refundReason.trim());
+      setRefundReason("");
+      return { ...ticket, refund };
+    });
   }
 
   return (
@@ -86,6 +101,23 @@ export function SupportQueueView() {
             </dl>
             <TicketThread ticket={ticket} />
             {error && <p className="ticket-error ticket-inset" role="alert">{error}</p>}
+            {ticket.refund && (
+              <RefundProgress refund={ticket.refund}>
+                <RefundAudit refund={ticket.refund} />
+              </RefundProgress>
+            )}
+            {canRequestRefund && (
+              <form className="ticket-composer" onSubmit={requestRefund}>
+                <label className="field">
+                  <span>退款原因</span>
+                  <textarea rows={2} required maxLength={500} value={refundReason} disabled={busy}
+                    onChange={event => setRefundReason(event.target.value)} />
+                </label>
+                <div className="ticket-actions">
+                  <button className="btn" type="submit" disabled={busy || !refundReason.trim()}>提交退款申请</button>
+                </div>
+              </form>
+            )}
             {canClaim && (
               <div className="ticket-actions ticket-inset">
                 <button className="btn primary" type="button" disabled={busy}

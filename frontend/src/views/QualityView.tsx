@@ -1,5 +1,5 @@
 import { Archive, FileText, Gauge } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FAQCandidateRecord, FAQReview, QualityReviewRecord } from "../types";
 
 export function QualityView(props: {
@@ -17,6 +17,8 @@ export function QualityView(props: {
   onSummary: () => void;
   qualityReviews: QualityReviewRecord[];
   faqCandidates: FAQCandidateRecord[];
+  focusedFaqId?: number;
+  onShowAllFaq: () => void;
 }) {
   return (
     <div className="page">
@@ -114,12 +116,15 @@ export function QualityView(props: {
         <section className="panel">
           <div className="panel-head">
             <h2>FAQ 候选</h2>
-            <span className="badge">{props.faqCandidates.length}</span>
+            {props.focusedFaqId === undefined
+              ? <span className="badge">{props.faqCandidates.length}</span>
+              : <button className="btn sm" type="button" onClick={props.onShowAllFaq}>查看全部候选</button>}
           </div>
           {props.faqCandidates.length ? (
             <div className="record-list">
               {props.faqCandidates.map(item => (
-                <FaqCandidate key={item.id} item={item} canReview={props.canReviewFaq} onReview={props.onReviewFaq} />
+                <FaqCandidate key={item.id} item={item} canReview={props.canReviewFaq}
+                  focused={props.focusedFaqId === item.id} onReview={props.onReviewFaq} />
               ))}
             </div>
           ) : (
@@ -138,17 +143,23 @@ const faqStatuses: Record<string, string> = {
   rejected: "已拒绝"
 };
 
-function FaqCandidate({ item, canReview, onReview }: {
+function FaqCandidate({ item, canReview, focused, onReview }: {
   item: FAQCandidateRecord;
   canReview: boolean;
+  focused: boolean;
   onReview: (id: number, review: FAQReview) => Promise<void>;
 }) {
-  const [editing, setEditing] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState(focused);
   const [question, setQuestion] = useState(item.question);
   const [answer, setAnswer] = useState(item.answer);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = canReview && item.status === "pending_review";
+
+  useEffect(() => {
+    if (focused) row.current?.scrollIntoView({ block: "nearest" });
+  }, [focused]);
 
   async function review(decision: FAQReview) {
     setBusy(true);
@@ -164,7 +175,7 @@ function FaqCandidate({ item, canReview, onReview }: {
   }
 
   return (
-    <div className="faq-record">
+    <div className="faq-record" ref={row}>
       <div className="record-row">
         <strong>{faqStatuses[item.status] ?? item.status}</strong>
         <span title={item.question}>{item.question}</span>

@@ -1,6 +1,7 @@
-import { ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings, UsersRound } from "lucide-react";
+import { ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings, Undo2, UsersRound } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
+import type { PendingFaq } from "./api/afterSales";
 import { DEFAULT_ACCOUNT_ID, FUNCTION_LABELS, SCENARIOS } from "./data/workbench";
 import { botUsageToInsights, collectInsights, updateRefundResult } from "./lib/insights";
 import { useMediaQuery } from "./lib/useMediaQuery";
@@ -17,6 +18,7 @@ import type {
   ScenarioPreset
 } from "./types";
 import { AdminManagementView } from "./views/AdminManagementView";
+import { AfterSalesView } from "./views/AfterSalesView";
 import { DeskView } from "./views/DeskView";
 import { HistoryView } from "./views/HistoryView";
 import { ProductsView } from "./views/ProductsView";
@@ -27,6 +29,7 @@ import { SupportQueueView } from "./views/SupportQueueView";
 const viewItems = [
   { id: "desk", label: "客户接待", title: "客户接待", subtitle: "接待工作台", icon: MessageSquareText },
   { id: "support", label: "客服待办", title: "客服待办", subtitle: "查看客户工单和人工接待进度", icon: ClipboardList },
+  { id: "after-sales", label: "售后待办", title: "售后待办", subtitle: "处理退款申请和待审核 FAQ", icon: Undo2 },
   { id: "history", label: "历史会话", title: "历史会话", subtitle: "查询与管理接待记录", icon: History },
   { id: "products", label: "商品货架", title: "商品货架", subtitle: "管理推荐商品与服务能力", icon: PackageCheck },
   { id: "quality", label: "质检复盘", title: "质检复盘", subtitle: "会话质检与知识沉淀", icon: ClipboardCheck },
@@ -70,6 +73,7 @@ export function App() {
   const [qualityReviews, setQualityReviews] = useState<QualityReviewRecord[]>([]);
   const [faqCandidates, setFaqCandidates] = useState<FAQCandidateRecord[]>([]);
   const [canReviewFaq, setCanReviewFaq] = useState(false);
+  const [focusedFaqId, setFocusedFaqId] = useState<number>();
   const isWide = useMediaQuery("(min-width: 1200px)");
   const [contextOpen, setContextOpen] = useState(isWide);
 
@@ -110,7 +114,7 @@ export function App() {
 
   useEffect(() => {
     if (activeView === "quality" && accountId.trim()) void loadQualityHistory();
-  }, [activeView, accountId, conversationId]);
+  }, [activeView, accountId, conversationId, focusedFaqId]);
 
   async function refreshHealth() {
     setHealth("checking");
@@ -221,7 +225,7 @@ export function App() {
     try {
       const [reviews, candidates] = await Promise.all([
         api.qualityReviews(accountId, conversationId),
-        api.faqCandidates(accountId)
+        api.faqCandidates(accountId, { candidateId: focusedFaqId })
       ]);
       if (!isCurrent()) return;
       setQualityReviews(reviews.reviews ?? []);
@@ -401,7 +405,6 @@ export function App() {
     const candidate = await api.reviewFaq(accountId, id, review);
     if (scope !== conversationScope.current) return;
     setFaqCandidates(current => current.map(item => item.id === id ? candidate : item));
-    void loadQualityHistory();
   }
 
   async function handleRefundAction(
@@ -445,8 +448,7 @@ export function App() {
     setConversationPage(1);
     setConversationTotal(0);
     setQualityReviews([]);
-    setFaqCandidates([]);
-    setCanReviewFaq(false);
+    clearFaqFocus();
     setNotice(null);
   }
 
@@ -454,6 +456,19 @@ export function App() {
     clearAccountViews();
     setAccountId(nextAccount);
     void loadConversations(nextAccount, 1, conversationPageSize);
+  }
+
+  function clearFaqFocus() {
+    setFocusedFaqId(undefined);
+    setFaqCandidates([]);
+    setCanReviewFaq(false);
+  }
+
+  function openFaqFromAfterSales(candidate: PendingFaq) {
+    if (candidate.account_id !== accountId) switchAccount(candidate.account_id);
+    else clearFaqFocus();
+    setFocusedFaqId(candidate.id);
+    setActiveView("quality");
   }
 
   function handleCredentialsChange(message: string) {
@@ -490,7 +505,10 @@ export function App() {
                 key={item.id}
                 aria-current={activeView === item.id ? "page" : undefined}
                 className={activeView === item.id ? "nav-item is-active" : "nav-item"}
-                onClick={() => setActiveView(item.id)}
+                onClick={() => {
+                  if (item.id === "quality" && focusedFaqId !== undefined) clearFaqFocus();
+                  setActiveView(item.id);
+                }}
                 type="button"
               >
                 <Icon size={18} strokeWidth={1.7} />
@@ -517,7 +535,7 @@ export function App() {
           <div className="page-actions">
             {activeView === "support" ? (
               <a className="btn" href="/customer" target="_blank" rel="noopener noreferrer">打开客户入口</a>
-            ) : activeView !== "management" && <>
+            ) : activeView !== "management" && activeView !== "after-sales" && <>
             <label className="account-field" title="客户账号">
               <span>账号</span>
               <input
@@ -605,6 +623,7 @@ export function App() {
           )}
 
           {activeView === "support" && <SupportQueueView />}
+          {activeView === "after-sales" && <AfterSalesView onReviewFaq={openFaqFromAfterSales} />}
 
           {activeView === "products" && (
             <ProductsView
@@ -632,6 +651,8 @@ export function App() {
               onSummary={handleSummary}
               qualityReviews={qualityReviews}
               faqCandidates={faqCandidates}
+              focusedFaqId={focusedFaqId}
+              onShowAllFaq={clearFaqFocus}
             />
           )}
 

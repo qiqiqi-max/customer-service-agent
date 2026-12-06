@@ -1,3 +1,4 @@
+import type { CustomerRefund, RefundCase } from "./afterSales";
 import { request } from "./client";
 
 export type TicketStatus = "open" | "waiting" | "assigned" | "closed";
@@ -22,6 +23,8 @@ export type TicketPreview = {
 };
 
 export type SupportTicket = TicketPreview & { messages: TicketMessage[] };
+export type CustomerTicket = SupportTicket & { refund?: CustomerRefund | null };
+export type StaffTicket = SupportTicket & { refund_supported?: boolean; refund?: RefundCase | null };
 export type TicketListResponse = { tickets: TicketPreview[]; staff_id?: string };
 
 const customerPath = "/api/customer/tickets";
@@ -32,22 +35,24 @@ export const ticketsApi = {
   customerList: (customerKey: string, offset = 0, signal?: AbortSignal) =>
     request<TicketListResponse>(`${customerPath}?offset=${offset}&limit=20`, { customerKey, signal }),
   customerDetail: (customerKey: string, id: string, signal?: AbortSignal) =>
-    request<SupportTicket>(ticketPath(customerPath, id), { customerKey, signal }),
+    request<CustomerTicket>(ticketPath(customerPath, id), { customerKey, signal, cache: "no-store" }),
   openTicket: (customerKey: string, message: string, orderId: string) =>
-    request<SupportTicket>(customerPath, { method: "POST", customerKey,
+    request<CustomerTicket>(customerPath, { method: "POST", customerKey,
       body: { message, order_id: orderId || undefined }
     }),
   customerMessage: (customerKey: string, id: string, message: string) =>
-    request<SupportTicket>(`${ticketPath(customerPath, id)}/messages`, { method: "POST", customerKey, body: { message } }),
+    request<CustomerTicket>(`${ticketPath(customerPath, id)}/messages`, { method: "POST", customerKey, body: { message } }),
   handoff: (customerKey: string, id: string) =>
-    request<SupportTicket>(`${ticketPath(customerPath, id)}/handoff`, { method: "POST", customerKey }),
+    request<CustomerTicket>(`${ticketPath(customerPath, id)}/handoff`, { method: "POST", customerKey }),
   staffList: (status: "active" | "closed", offset: number, signal?: AbortSignal) =>
     request<TicketListResponse>(`${staffPath}?status=${status}&offset=${offset}&limit=20`, { signal }),
   staffDetail: (id: string, signal?: AbortSignal) =>
-    request<SupportTicket>(ticketPath(staffPath, id), { signal }),
-  claim: (id: string) => request<SupportTicket>(`${ticketPath(staffPath, id)}/claim`, { method: "POST" }),
-  reply: (id: string, message: string) => request<SupportTicket>(`${ticketPath(staffPath, id)}/messages`, {
+    request<StaffTicket>(ticketPath(staffPath, id), { signal, cache: "no-store" }),
+  claim: (id: string) => request<StaffTicket>(`${ticketPath(staffPath, id)}/claim`, { method: "POST" }),
+  reply: (id: string, message: string) => request<StaffTicket>(`${ticketPath(staffPath, id)}/messages`, {
     method: "POST", body: { message }
   }),
-  close: (id: string) => request<SupportTicket>(`${ticketPath(staffPath, id)}/close`, { method: "POST" })
+  close: (id: string) => request<StaffTicket>(`${ticketPath(staffPath, id)}/close`, { method: "POST" }),
+  requestRefund: (id: string, reason: string) =>
+    request<{ refund: RefundCase }>(`${ticketPath(staffPath, id)}/refund`, { method: "POST", body: { reason } })
 };

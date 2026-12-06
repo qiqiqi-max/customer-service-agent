@@ -3,7 +3,7 @@
 import json
 import time
 
-from sqlalchemy import case, desc, insert, select, update
+from sqlalchemy import case, desc, insert, or_, select, update
 from conversation_store import managed_conversation_filter
 
 from database import (
@@ -165,6 +165,7 @@ def list_quality_reviews(
 def list_faq_candidates(
     account_id: str | None = None,
     limit: int = 50,
+    candidate_id: int | None = None,
 ) -> list[dict]:
     init_db()
     query = select(faq_candidates).order_by(
@@ -174,9 +175,25 @@ def list_faq_candidates(
     ).limit(limit)
     if account_id:
         query = query.where(account_id_matches(faq_candidates.c.account_id, account_id))
+    if candidate_id is not None:
+        query = query.where(faq_candidates.c.id == candidate_id)
     with get_engine().connect() as conn:
         rows = conn.execute(query).mappings().all()
     return [dict(row) for row in rows]
+
+
+def list_pending_faq_work(accounts: frozenset[str], offset: int, limit: int) -> list[dict]:
+    if not accounts:
+        return []
+    init_db()
+    query = select(
+        faq_candidates.c.id, faq_candidates.c.account_id, faq_candidates.c.question, faq_candidates.c.created_at,
+    ).where(
+        or_(*(account_id_matches(faq_candidates.c.account_id, account) for account in accounts)),
+        faq_candidates.c.status == "pending_review",
+    ).order_by(faq_candidates.c.created_at, faq_candidates.c.id).offset(offset).limit(limit)
+    with get_engine().connect() as conn:
+        return [dict(row) for row in conn.execute(query).mappings()]
 
 
 def _decode_json_fields(item: dict, fields: tuple[str, ...]) -> dict:

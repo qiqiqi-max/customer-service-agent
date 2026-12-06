@@ -9,7 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import Headers
 
 import ticket_store
+import after_sales_store
+import config
+from audit_store import list_pending_faq_work
 from business_services import BusinessServiceError, get_business_service
+from data.refunds import RefundError
 from observability import log_event
 from staff_access import StaffPrincipal, key_digest
 
@@ -22,6 +26,16 @@ class TicketMessage(BaseModel):
 
 class NewTicket(TicketMessage):
     order_id: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class RefundApplication(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class FailureReview(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    note: str = Field(min_length=1, max_length=1000)
 
 
 async def customer_account(
@@ -113,22 +127,57 @@ def ticket_router(authenticate_staff) -> APIRouter:
 
     @router.get("/api/support/tickets/{ticket_id}")
     async def support_detail(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
-        return await _store(ticket_store.get_ticket, ticket_id, staff.accounts)
+        return await _ticket_snapshot(ticket_id, staff.accounts)
 
     @router.post("/api/support/tickets/{ticket_id}/claim")
     async def claim(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
         await _store(ticket_store.claim_ticket, ticket_id, staff.accounts, staff.id)
-        return await _store(ticket_store.get_ticket, ticket_id, staff.accounts)
+        return await _ticket_snapshot(ticket_id, staff.accounts)
 
     @router.post("/api/support/tickets/{ticket_id}/messages")
     async def staff_message(ticket_id: str, payload: TicketMessage, staff: StaffPrincipal = Depends(staff_only)):
         await _store(ticket_store.add_staff_message, ticket_id, staff.accounts, staff.id, payload.message)
-        return await _store(ticket_store.get_ticket, ticket_id, staff.accounts)
+        return await _ticket_snapshot(ticket_id, staff.accounts)
 
     @router.post("/api/support/tickets/{ticket_id}/close")
     async def close(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
         await _store(ticket_store.close_ticket, ticket_id, staff.accounts, staff.id)
-        return await _store(ticket_store.get_ticket, ticket_id, staff.accounts)
+        return await _ticket_snapshot(ticket_id, staff.accounts)
+
+    @router.post("/api/support/tickets/{ticket_id}/refund")
+    async def request_refund(ticket_id: str, payload: RefundApplication, staff: StaffPrincipal = Depends(staff_only)):
+        _require_local_refunds()
+        return {"refund": await _store(
+            after_sales_store.request_ticket_refund, ticket_id, staff.accounts, staff.id, payload.reason,
+        )}
+
+    @router.get("/api/support/after-sales")
+    async def after_sales_queue(
+        staff: StaffPrincipal = Depends(staff_only),
+        status: Literal["active", "history"] = "active",
+        offset: int = Query(0, ge=0),
+        limit: int = Query(20, ge=1, le=100),
+    ):
+        supported = _local_refunds_supported()
+        refunds = []
+        pending_faq = []
+        if supported and staff.can_approve_refunds:
+            refunds = await _store(after_sales_store.list_refund_work, staff.accounts, status, offset, limit)
+        if staff.can_review_faq and status == "active":
+            pending_faq = await _store(list_pending_faq_work, staff.accounts, offset, limit)
+        return {
+            "refunds": refunds, "faq_candidates": pending_faq, "refund_supported": supported,
+            "can_review_faq": staff.can_review_faq, "can_approve_refunds": staff.can_approve_refunds,
+        }
+
+    @router.post("/api/support/after-sales/refunds/{refund_id}/review-failure")
+    async def review_failure(refund_id: str, payload: FailureReview, staff: StaffPrincipal = Depends(staff_only)):
+        if not staff.can_approve_refunds:
+            raise HTTPException(403, "需要退款主管权限。")
+        _require_local_refunds()
+        return {"refund": await _store(
+            after_sales_store.review_refund_failure, refund_id, staff.accounts, staff.id, payload.note,
+        )}
 
     return router
 
@@ -138,16 +187,37 @@ async def _store(function, *args):
         return await asyncio.to_thread(function, *args)
     except ticket_store.TicketNotFound as exc:
         raise HTTPException(404, "工单不存在。") from exc
-    except ticket_store.TicketConflict as exc:
+    except (ticket_store.TicketConflict, RefundError) as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
 async def _customer_ticket(ticket_id: str, account_id: str) -> dict:
-    return _customer_view(await _store(ticket_store.get_ticket, ticket_id, frozenset({account_id})))
+    return _customer_view(await _ticket_snapshot(ticket_id, frozenset({account_id})))
+
+
+async def _ticket_snapshot(ticket_id: str, accounts: frozenset[str]) -> dict:
+    detail = await _store(ticket_store.get_ticket, ticket_id, accounts)
+    supported = _local_refunds_supported()
+    detail["refund_supported"] = supported
+    detail["refund"] = await _store(after_sales_store.get_ticket_refund, ticket_id, accounts) if supported else None
+    return detail
+
+
+def _local_refunds_supported() -> bool:
+    return config.business_data_provider in {"mysql", "local", "database", "mock"}
+
+
+def _require_local_refunds() -> None:
+    if not _local_refunds_supported():
+        raise HTTPException(409, "当前业务数据源暂未启用工单退款。")
 
 
 def _customer_view(ticket: dict) -> dict:
-    result = {key: value for key, value in ticket.items() if key not in {"assignee_id", "closed_by", "assigned_at"}}
+    private = {"assignee_id", "closed_by", "assigned_at", "refund_supported", "refund_id"}
+    result = {key: value for key, value in ticket.items() if key not in private}
+    if refund := result.get("refund"):
+        fields = ("id", "order_id", "status", "updated_at", "reviewed_at")
+        result["refund"] = {key: refund.get(key) for key in fields}
     if "messages" in result:
         for message in result["messages"]:
             message.pop("author_id", None)

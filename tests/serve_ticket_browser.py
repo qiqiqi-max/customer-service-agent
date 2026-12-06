@@ -24,7 +24,8 @@ def main() -> None:
         KNOWLEDGE_PROVIDER="mysql",
         CUSTOMER_ACCESS_JSON=json.dumps([{"account_id": "100000", "api_key": customer}]),
         STAFF_ACCESS_JSON=json.dumps([
-            {"id": "browser-staff", "accounts": ["100000"], "api_key": staff, "can_manage": True},
+            {"id": "browser-staff", "accounts": ["100000"], "api_key": staff,
+             "can_manage": True, "can_approve_refunds": True, "can_review_faq": True},
         ]),
     )
 

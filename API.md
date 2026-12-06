@@ -843,3 +843,14 @@ Request:
 ```
 
 This endpoint submits a candidate to the same review queue as `POST /api/faqs`.
+## After-sales work
+
+An assigned employee can call `POST /api/support/tickets/{ticket_id}/refund` with `{"reason":"..."}` for the ticket's verified order. The server creates and links the local refund atomically, or returns the already linked refund on a repeat request.
+
+`GET /api/support/after-sales` accepts `status=active|history`, `offset` and `limit`. It returns `refunds`, `faq_candidates`, `can_approve_refunds`, `can_review_faq` and `refund_supported`. The queue uses the current staff account scopes and roles. Active refunds include requests pending approval, approved requests awaiting execution and failed requests awaiting review. The history includes terminal decisions and reviewed failures.
+
+Use the existing refund approval, rejection and execution endpoints for the actions. For a failed refund, `POST /api/support/after-sales/refunds/{refund_id}/review-failure` with `{"note":"..."}` records the supervisor and review time. Repeating the same review is safe. Reviewing a failure preserves its status.
+
+Staff ticket detail includes `refund_supported` and `refund`. Customer ticket detail exposes the refund ID, order ID, status, update time and review time. The workbench uses the canonical local refund record. Execution marks the order as refunded in the local database.
+
+For a pending FAQ deep link, `GET /api/faq-candidates?account_id=...&candidate_id=...` returns only the selected record if it belongs to the requested account.

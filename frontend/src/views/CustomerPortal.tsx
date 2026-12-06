@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { loadCustomerKey, saveCustomerKey } from "../api/credentials";
 import { ticketsApi } from "../api/tickets";
+import { RefundProgress } from "../components/RefundProgress";
 import { TicketList, TicketStatusLabel, TicketThread } from "../components/TicketThread";
 import { useTicketFeed } from "../lib/useTicketFeed";
 
@@ -136,6 +137,7 @@ function CustomerTickets({ customerKey }: { customerKey: string }) {
         {feed.error && <p className="ticket-error ticket-inset" role="alert">{feed.error}</p>}
         {ticket?.order_id && <p className="ticket-inset">关联订单 {ticket.order_id}</p>}
         {ticket && <TicketThread ticket={ticket} />}
+        {ticket?.refund && <RefundProgress refund={ticket.refund} />}
         {ticket?.status === "waiting" && <p className="ticket-inset">已进入人工队列，你可以继续补充信息。</p>}
         {ticket?.status === "closed" && <p className="ticket-inset">此会话已结束。有其他问题时可新建对话。</p>}
         {actionError && <p className="ticket-error ticket-inset" role="alert">{actionError}</p>}

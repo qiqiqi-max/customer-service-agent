@@ -2,13 +2,13 @@
 
 import json
 import time
-from contextlib import contextmanager
 from uuid import uuid4
 
-from sqlalchemy import case, insert, or_, select, update
+from sqlalchemy import case, false, insert, or_, select, update
 
 from conversation_store import append_agent_response, append_message
 from database import account_id_matches, conversations, get_engine, init_db, managed_staff, messages, support_tickets
+from database import write_transaction as _write_transaction
 
 
 class TicketNotFound(Exception):
@@ -140,7 +140,7 @@ def _tickets(accounts: frozenset[str]):
         support_tickets.c.closed_by, support_tickets.c.closed_at,
         conversations.c.account_id, conversations.c.title, conversations.c.created_at, conversations.c.updated_at,
     ).select_from(support_tickets.join(conversations)).where(
-        or_(*(account_id_matches(conversations.c.account_id, account) for account in accounts)),
+        or_(false(), *(account_id_matches(conversations.c.account_id, account) for account in accounts)),
     )
 
 
@@ -173,9 +173,11 @@ def _require_assignee(ticket: dict, staff_id: str) -> None:
         raise TicketConflict("工单需由当前负责人在人工处理中操作。")
 
 
-def _current_staff_scope(conn, accounts: frozenset[str], staff_id: str) -> frozenset[str]:
+def _current_staff_scope(
+    conn, accounts: frozenset[str], staff_id: str, *, require_supervisor: bool = False,
+) -> frozenset[str]:
     # Lock the managed identity before the ticket, matching the admin update order.
-    row = conn.execute(select(managed_staff.c.enabled, managed_staff.c.accounts).where(
+    row = conn.execute(select(managed_staff.c.enabled, managed_staff.c.accounts, managed_staff.c.role).where(
         account_id_matches(managed_staff.c.id, staff_id),
     ).with_for_update()).mappings().first()
     if row is None:
@@ -183,6 +185,8 @@ def _current_staff_scope(conn, accounts: frozenset[str], staff_id: str) -> froze
     current = accounts.intersection(json.loads(row["accounts"]))
     if not row["enabled"] or not current:
         raise TicketConflict("当前员工的客户权限已变更。")
+    if require_supervisor and row["role"] != "supervisor":
+        raise TicketConflict("当前员工的审核权限已变更。")
     return current
 
 
@@ -193,12 +197,3 @@ def _touch(conn, ticket_id: str) -> None:
 def _update_ticket(conn, ticket_id: str, **values) -> None:
     conn.execute(update(support_tickets).where(support_tickets.c.conversation_id == ticket_id).values(**values))
     _touch(conn, ticket_id)
-
-
-@contextmanager
-def _write_transaction():
-    init_db()
-    with get_engine().begin() as conn:
-        if conn.dialect.name == "sqlite":
-            conn.exec_driver_sql("BEGIN IMMEDIATE")
-        yield conn
