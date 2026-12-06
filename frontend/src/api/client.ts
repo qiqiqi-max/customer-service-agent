@@ -20,15 +20,23 @@ import { loadModelConnection } from "./modelConnection";
 import type { ModelConnection, ModelProviderCatalog, ModelTestResult } from "./modelConnection";
 
 type RequestOptions = {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PATCH";
   body?: unknown;
   signal?: AbortSignal;
+  cache?: RequestCache;
   /** Overrides the default business key, e.g. with the refund approver key. */
   apiKey?: string;
   customerKey?: string;
   useModel?: boolean;
   modelConnection?: ModelConnection;
 };
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
@@ -51,14 +59,15 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     method: options.method ?? "GET",
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    signal: options.signal
+    signal: options.signal,
+    cache: options.cache
   });
 
   const text = await response.text();
   const payload = text ? safeJson(text) : {};
 
   if (!response.ok) {
-    throw new Error(extractError(payload, response.status, options.customerKey !== undefined));
+    throw new ApiError(extractError(payload, response.status, options.customerKey !== undefined), response.status);
   }
 
   return payload as T;

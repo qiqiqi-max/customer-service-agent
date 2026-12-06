@@ -8,7 +8,7 @@ from uuid import uuid4
 from sqlalchemy import case, insert, or_, select, update
 
 from conversation_store import append_agent_response, append_message
-from database import account_id_matches, conversations, get_engine, init_db, messages, support_tickets
+from database import account_id_matches, conversations, get_engine, init_db, managed_staff, messages, support_tickets
 
 
 class TicketNotFound(Exception):
@@ -67,6 +67,7 @@ def add_customer_message(ticket_id: str, account_id: str, content: str) -> int |
 
 def add_staff_message(ticket_id: str, accounts: frozenset[str], staff_id: str, content: str) -> None:
     with _write_transaction() as conn:
+        accounts = _current_staff_scope(conn, accounts, staff_id)
         ticket = _get_ticket(conn, ticket_id, accounts, lock=True)
         _require_assignee(ticket, staff_id)
         append_message(conn, ticket_id, "assistant", content, {"source": "staff", "author_id": staff_id})
@@ -84,6 +85,7 @@ def request_handoff(ticket_id: str, account_id: str) -> None:
 
 def claim_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> None:
     with _write_transaction() as conn:
+        accounts = _current_staff_scope(conn, accounts, staff_id)
         ticket = _get_ticket(conn, ticket_id, accounts, lock=True)
         if ticket["status"] == "assigned" and ticket["assignee_id"] == staff_id:
             return
@@ -94,6 +96,7 @@ def claim_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> Non
 
 def close_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> None:
     with _write_transaction() as conn:
+        accounts = _current_staff_scope(conn, accounts, staff_id)
         ticket = _get_ticket(conn, ticket_id, accounts, lock=True)
         if ticket["status"] == "closed" and ticket["closed_by"] == staff_id:
             return
@@ -168,6 +171,19 @@ def _public_message(row) -> dict:
 def _require_assignee(ticket: dict, staff_id: str) -> None:
     if ticket["status"] != "assigned" or ticket["assignee_id"] != staff_id:
         raise TicketConflict("工单需由当前负责人在人工处理中操作。")
+
+
+def _current_staff_scope(conn, accounts: frozenset[str], staff_id: str) -> frozenset[str]:
+    # Lock the managed identity before the ticket, matching the admin update order.
+    row = conn.execute(select(managed_staff.c.enabled, managed_staff.c.accounts).where(
+        account_id_matches(managed_staff.c.id, staff_id),
+    ).with_for_update()).mappings().first()
+    if row is None:
+        return accounts
+    current = accounts.intersection(json.loads(row["accounts"]))
+    if not row["enabled"] or not current:
+        raise TicketConflict("当前员工的客户权限已变更。")
+    return current
 
 
 def _touch(conn, ticket_id: str) -> None:

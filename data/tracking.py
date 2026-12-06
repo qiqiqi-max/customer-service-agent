@@ -8,17 +8,28 @@ from typing import Dict, List
 from sqlalchemy import select
 
 from config import language
-from database import get_engine, init_db, tracking_events
+from data.orders import OrderStatus
+from database import account_id_matches, get_engine, init_db, orders, tracking_events
 
 
-def get_tracking_info(tracking_number: str) -> Dict:
+def get_tracking_info(
+    tracking_number: str, *, account_id: str | None = None, order_id: str | None = None,
+) -> Dict:
     init_db()
+    query = select(tracking_events).where(tracking_events.c.tracking_number == tracking_number)
+    if account_id is not None:
+        shared_number = orders.c.tracking_number == tracking_events.c.tracking_number
+        same_account = account_id_matches(orders.c.account_id, account_id)
+        allowed = select(orders.c.order_id).where(
+            shared_number, same_account,
+            orders.c.status.not_in([OrderStatus.PENDING.value, OrderStatus.REFUNDED.value]),
+        )
+        if order_id:
+            allowed = allowed.where(orders.c.order_id == order_id)
+        other_owner = select(orders.c.order_id).where(shared_number, ~same_account)
+        query = query.where(allowed.exists(), ~other_owner.exists())
     with get_engine().connect() as conn:
-        rows = conn.execute(
-            select(tracking_events)
-            .where(tracking_events.c.tracking_number == tracking_number)
-            .order_by(tracking_events.c.event_time.asc())
-        ).mappings().all()
+        rows = conn.execute(query.order_by(tracking_events.c.event_time.asc())).mappings().all()
 
     if not rows:
         return {

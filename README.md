@@ -88,7 +88,13 @@ STAFF_ACCESS_JSON=[{"id":"agent-1","api_key":"replace-with-random-staff-key","ac
 CUSTOMER_ACCESS_JSON=[{"account_id":"100000","api_key":"replace-with-random-customer-key"}]
 ```
 
-启动工作台时运行 `alembic upgrade head`，当前工单迁移版本为 `0007_support_tickets`。客服在「接入配置」填写个人密钥。正式环境使用服务端模型配置和实际业务数据，工单状态和消息保存在同一个数据库。
+启动工作台时运行 `alembic upgrade head`。客服在「接入配置」填写个人密钥。正式环境使用服务端模型配置和实际业务数据，工单状态和消息保存在同一个数据库。
+
+### 员工与业务管理
+
+给 `STAFF_ACCESS_JSON` 中指定的管理员账号加上 `"can_manage":true`，并应用迁移 `0008_managed_staff`。管理员填入个人密钥后可以在「员工与业务管理」创建员工、修改客户权限、停用或启用账号、轮换密钥。普通客服处理授权客户的工单，主管还可以审批退款和审核 FAQ。停用或收回权限后，受影响的工单自动回到人工待办。服务只保存员工密钥的摘要，完整密钥在创建或轮换时显示。通过环境配置的账号在服务端配置文件中维护。
+
+业务数据源为 `mysql` 时，管理员可在同一页面导入商品、订单和物流事件。支持粘贴或上传 JSON，页面内有示例。导入事务会校验订单归属及物流数据的一致性，重复导入相同记录会更新对应数据。 [导入 API 和示例](API.md#staff-administration-and-business-import)
 
 1. 客户在工作台发起问题。
 2. 后端接收消息，整理会话上下文、商品范围和账户信息。
@@ -268,7 +274,7 @@ Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `
 - 多轮会话质检会拒绝未形成完整客户提问和客服回复的会话。
 - 后端健康检查接口可用，`/ready` 会对数据库执行一次真实查询。
 - 商品列表和会话列表接口可用。
-- MySQL 迁移已到 `0007_support_tickets`，空库可以从头执行 `alembic upgrade head`。
+- MySQL 迁移已到 `0008_managed_staff`，空库可以从头执行 `alembic upgrade head`。
 - MySQL 启动数据脚本支持非破坏式补齐和手动重置。
 
 需要注意：真实 AI 对话依赖有效的模型 API Key、模型名和知识库配置。使用占位环境变量时，`/api/chat` 可能返回模型配置错误，这是预期的配置问题，不是前端或数据库启动问题。

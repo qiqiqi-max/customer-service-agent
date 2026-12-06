@@ -24,8 +24,10 @@ class TestMigrations(unittest.TestCase):
                 head_columns = self._columns(db_path, "refund_requests")
                 self.assertTrue(FAQ_REVIEW_COLUMNS <= self._columns(db_path, "faq_candidates"))
                 self.assertIn("support_tickets", self._tables(db_path))
+                self.assertIn("managed_staff", self._tables(db_path))
                 command.downgrade(alembic_config, "0006_faq_reviews")
                 self.assertNotIn("support_tickets", self._tables(db_path))
+                self.assertNotIn("managed_staff", self._tables(db_path))
                 command.downgrade(alembic_config, "-1")
                 self.assertFalse(FAQ_REVIEW_COLUMNS & self._columns(db_path, "faq_candidates"))
                 command.downgrade(alembic_config, "-1")
@@ -34,6 +36,7 @@ class TestMigrations(unittest.TestCase):
                 reupgraded_columns = self._columns(db_path, "refund_requests")
                 self.assertTrue(FAQ_REVIEW_COLUMNS <= self._columns(db_path, "faq_candidates"))
                 self.assertIn("support_tickets", self._tables(db_path))
+                self.assertIn("managed_staff", self._tables(db_path))
 
         self.assertTrue(ACTOR_COLUMNS <= head_columns)
         self.assertFalse(ACTOR_COLUMNS & downgraded_columns)

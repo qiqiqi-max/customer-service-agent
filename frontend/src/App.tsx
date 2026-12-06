@@ -1,4 +1,4 @@
-import { ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings } from "lucide-react";
+import { ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings, UsersRound } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import { DEFAULT_ACCOUNT_ID, FUNCTION_LABELS, SCENARIOS } from "./data/workbench";
@@ -16,6 +16,7 @@ import type {
   ResultCard,
   ScenarioPreset
 } from "./types";
+import { AdminManagementView } from "./views/AdminManagementView";
 import { DeskView } from "./views/DeskView";
 import { HistoryView } from "./views/HistoryView";
 import { ProductsView } from "./views/ProductsView";
@@ -29,6 +30,7 @@ const viewItems = [
   { id: "history", label: "历史会话", title: "历史会话", subtitle: "查询与管理接待记录", icon: History },
   { id: "products", label: "商品货架", title: "商品货架", subtitle: "管理推荐商品与服务能力", icon: PackageCheck },
   { id: "quality", label: "质检复盘", title: "质检复盘", subtitle: "会话质检与知识沉淀", icon: ClipboardCheck },
+  { id: "management", label: "员工与业务管理", title: "员工与业务管理", subtitle: "成员权限与商品、订单、物流数据", icon: UsersRound },
   { id: "settings", label: "接入配置", title: "接入配置", subtitle: "服务与访问权限", icon: Settings }
 ] as const;
 
@@ -120,13 +122,17 @@ export function App() {
     }
   }
 
-  async function loadProducts() {
+  async function loadProducts(preserveSelection = false) {
     const request = ++productsRequest.current;
+    const previousNames = preserveSelection ? new Set(products.map(item => item.name)) : null;
     try {
       const payload = await api.products();
       if (request !== productsRequest.current) return;
-      setProducts(payload.products ?? []);
-      setSelectedProducts(new Set((payload.products ?? []).map((item) => item.name)));
+      const nextProducts = payload.products ?? [];
+      setProducts(nextProducts);
+      setSelectedProducts(current => new Set(nextProducts
+        .map(item => item.name)
+        .filter(name => !previousNames?.has(name) || current.has(name))));
     } catch (error) {
       if (request !== productsRequest.current) return;
       showNotice(error instanceof Error ? error.message : "商品数据加载失败");
@@ -488,7 +494,7 @@ export function App() {
                 type="button"
               >
                 <Icon size={18} strokeWidth={1.7} />
-                {item.label}
+                <span>{item.label}</span>
               </button>
             );
           })}
@@ -511,7 +517,7 @@ export function App() {
           <div className="page-actions">
             {activeView === "support" ? (
               <a className="btn" href="/customer" target="_blank" rel="noopener noreferrer">打开客户入口</a>
-            ) : <>
+            ) : activeView !== "management" && <>
             <label className="account-field" title="客户账号">
               <span>账号</span>
               <input
@@ -629,6 +635,7 @@ export function App() {
             />
           )}
 
+          {activeView === "management" && <AdminManagementView onProductsImported={() => void loadProducts(true)} />}
           {activeView === "settings" && <SettingsView onCredentialsChange={handleCredentialsChange} onModelChange={showNotice} />}
         </div>
       </main>

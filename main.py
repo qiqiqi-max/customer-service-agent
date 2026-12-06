@@ -12,6 +12,7 @@ from typing import AsyncIterable, List, Literal, Optional, Union
 from uuid import uuid4
 
 from volcenginesdkarkruntime import AsyncArk
+from admin_api import admin_router
 from agent_tools import build_openai_tools, build_tool_executor
 from audit_store import (
     FAQReviewConflict,
@@ -55,6 +56,7 @@ from model_connection import current_model_connection, provider_catalog, use_mod
 from proxy_config import normalize_proxy_exclusions
 from sdk_tool_trace import capture_sdk_tool_calls
 from staff_access import StaffPrincipal, key_digest, parse_customer_access, parse_staff_access, require_account_access
+from staff_directory import find_staff, is_managed_key
 from ticket_api import ticket_router
 from mock_agent import make_mock_chat_response, stream_mock_response
 from next_question import next_question_chat
@@ -448,15 +450,29 @@ async def require_api_key(
     token = _request_token(x_api_key, authorization)
     staff_access = getattr(request.app.state, "staff_access", None) if request is not None else None
     if staff_access is not None:
-        staff = staff_access.get(key_digest(token)) if token else None
+        if not token:
+            raise _unauthorized()
+        digest = key_digest(token)
+        if digest in getattr(request.app.state, "customer_access", {}):
+            raise _unauthorized()
+        staff = staff_access.get(digest)
+        if staff is None:
+            staff = await asyncio.to_thread(find_staff, digest)
         if staff is None:
             raise _unauthorized()
         request.state.staff = staff
         # Arkitect can reuse incoming headers for model requests.
         private_headers = {b"x-api-key"}
         bearer = _bearer_token(authorization)
-        if bearer and key_digest(bearer) in staff_access:
-            private_headers.add(b"authorization")
+        if bearer:
+            bearer_digest = key_digest(bearer)
+            if (
+                bearer_digest == digest
+                or bearer_digest in staff_access
+                or bearer_digest in getattr(request.app.state, "customer_access", {})
+                or await asyncio.to_thread(is_managed_key, bearer_digest)
+            ):
+                private_headers.add(b"authorization")
         set_headers(Headers(raw=[
             (name, value) for name, value in get_headers().raw if name not in private_headers
         ]))
@@ -1123,7 +1139,9 @@ def create_server() -> BotServer:
         if customer_access.keys() & staff_access.keys():
             raise ValueError("Customer and staff keys must be different.")
         assigned_accounts = set().union(*(staff.accounts for staff in staff_access.values()))
-        if not assigned_accounts.issuperset(customer_access.values()):
+        if not assigned_accounts.issuperset(customer_access.values()) and not any(
+            staff.can_manage for staff in staff_access.values()
+        ):
             raise ValueError("Every customer credential must have a staff member assigned to its account.")
     normalize_proxy_exclusions()
     server: BotServer = BotServer(
@@ -1220,6 +1238,7 @@ def register_routes(server: BotServer) -> BotServer:
     server.app.add_api_route("/health", health_check, methods=["GET"])
     server.app.add_api_route("/ready", readiness_check, methods=["GET"])
     server.app.include_router(ticket_router(require_api_key))
+    server.app.include_router(admin_router(require_api_key))
     if FRONTEND_ASSETS_DIR.exists():
         server.app.mount(
             "/assets",

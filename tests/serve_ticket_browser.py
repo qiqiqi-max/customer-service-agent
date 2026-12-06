@@ -23,7 +23,9 @@ def main() -> None:
         BUSINESS_DATA_PROVIDER="mysql",
         KNOWLEDGE_PROVIDER="mysql",
         CUSTOMER_ACCESS_JSON=json.dumps([{"account_id": "100000", "api_key": customer}]),
-        STAFF_ACCESS_JSON=json.dumps([{"id": "browser-staff", "accounts": ["100000"], "api_key": staff}]),
+        STAFF_ACCESS_JSON=json.dumps([
+            {"id": "browser-staff", "accounts": ["100000"], "api_key": staff, "can_manage": True},
+        ]),
     )
 
     import main as application

@@ -461,6 +461,30 @@ In this mode, individual credentials replace `API_KEYS` and
 approval key field. The backend records the staff ID in refund audit fields.
 The legacy chat API scopes access using `metadata.account_id`.
 
+### Staff administration and business import
+
+Set `can_manage: true` on a bootstrap staff entry in `STAFF_ACCESS_JSON`. Only this privileged role can use the following endpoints. Issued employee keys are returned only by creation and rotation. Role and account changes take effect on subsequent requests. Tickets outside a modified employee's scope return to the human queue. When a bootstrap administrator is configured, customer scopes can be assigned through the employee directory after startup.
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /api/admin/staff` | List managed staff and their roles, account scopes and enabled status. |
+| `POST /api/admin/staff` | Create using `id`, `role` (`agent` or `supervisor`) and `accounts`. Returns `staff` and `api_key`. |
+| `PATCH /api/admin/staff/{id}` | Update any of `role`, `accounts` or `enabled`. |
+| `POST /api/admin/staff/{id}/rotate-key` | Issue a fresh key and revoke the previous one. |
+| `POST /api/admin/business/import` | Import a JSON batch into the local MySQL business data source. Returns counts per collection. |
+
+Example import request:
+
+```json
+{
+  "products": [{"language":"zh","name":"车载收纳盒","description":"折叠收纳盒","cover_image":""}],
+  "orders": [{"order_id":"ORD-100","account_id":"100000","status":"shipped","product_name":"车载收纳盒","tracking_number":"TRACK-100"}],
+  "tracking_events": [{"tracking_number":"TRACK-100","event_time":"2026-12-06T09:00:00+08:00","status":"已发货","location":"仓库","description":"已交承运方"}]
+}
+```
+
+Each collection is optional. Tracking events must refer to a number associated with an order in the database or the same batch. IDs keep their original ownership. A conflict rolls back the entire batch.
+
 ### Customer and staff tickets
 
 The customer portal at `/customer` uses `X-Customer-Key` from `CUSTOMER_ACCESS_JSON`. The API derives the customer account from the key. Staff ticket endpoints require a personal `STAFF_ACCESS_JSON` credential with the ticket account in its allowed scope.

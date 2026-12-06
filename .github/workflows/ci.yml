@@ -60,12 +60,12 @@ jobs:
           npm ci
           npm run build
           npx playwright install --with-deps --only-shell chromium
-      - name: Complete a support ticket in two browsers
+      - name: Complete ticket and administration workflows in the browser
         working-directory: frontend
         env:
           TEST_TICKET_MYSQL_URL: mysql+pymysql://csa_test:csa_test@127.0.0.1:${{ job.services.mysql.ports[3306] }}/csa_test
           TICKET_E2E_BASE_URL: http://127.0.0.1:4187
-        run: npm run test:e2e -- e2e/support-tickets.spec.ts
+        run: npm run test:e2e -- e2e/support-tickets.spec.ts e2e/admin-live.spec.ts --workers=1
 
   frontend:
     runs-on: ubuntu-latest

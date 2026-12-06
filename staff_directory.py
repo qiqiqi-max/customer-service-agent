@@ -1,0 +1,118 @@
+"""Store employee permissions and one-way hashes of issued access keys."""
+
+import json
+import secrets
+import time
+
+from sqlalchemy import insert, or_, select, update
+from sqlalchemy.exc import IntegrityError
+
+from database import account_id_matches, conversations, get_engine, managed_staff, support_tickets
+from staff_access import StaffPrincipal, key_digest
+
+
+class StaffAlreadyExists(Exception):
+    pass
+
+
+class StaffNotFound(Exception):
+    pass
+
+
+def find_staff(digest: bytes) -> StaffPrincipal | None:
+    with get_engine().connect() as conn:
+        row = conn.execute(select(
+            managed_staff.c.id, managed_staff.c.role, managed_staff.c.accounts,
+        ).where(managed_staff.c.credential_digest == digest.hex(), managed_staff.c.enabled)).mappings().first()
+    if not row:
+        return None
+    supervisor = row["role"] == "supervisor"
+    return StaffPrincipal(row["id"], frozenset(json.loads(row["accounts"])), supervisor, supervisor)
+
+
+def is_managed_key(digest: bytes) -> bool:
+    with get_engine().connect() as conn:
+        return conn.scalar(select(managed_staff.c.id).where(managed_staff.c.credential_digest == digest.hex())) is not None
+
+
+def list_staff() -> list[dict]:
+    with get_engine().connect() as conn:
+        return [_view(row) for row in conn.execute(_public_fields().order_by(managed_staff.c.id)).mappings()]
+
+
+def create_staff(staff_id: str, role: str, accounts: list[str], actor: str) -> tuple[dict, str]:
+    secret = secrets.token_urlsafe(32)
+    now = int(time.time())
+    try:
+        with get_engine().begin() as conn:
+            conn.execute(insert(managed_staff).values(
+                id=staff_id, credential_digest=key_digest(secret).hex(), role=role,
+                accounts=_account_json(accounts), enabled=True, created_at=now, created_by=actor,
+                updated_at=now, updated_by=actor,
+            ))
+            return _get_staff(conn, staff_id), secret
+    except IntegrityError as exc:
+        raise StaffAlreadyExists from exc
+
+
+def update_staff(staff_id: str, changes: dict, actor: str) -> dict:
+    values = dict(changes)
+    if "accounts" in values:
+        values["accounts"] = _account_json(values["accounts"])
+    return _update(staff_id, values, actor)
+
+
+def rotate_key(staff_id: str, actor: str) -> tuple[dict, str]:
+    secret = secrets.token_urlsafe(32)
+    return _update(staff_id, {"credential_digest": key_digest(secret).hex()}, actor), secret
+
+
+def _update(staff_id: str, values: dict, actor: str) -> dict:
+    with get_engine().begin() as conn:
+        conn.execute(update(managed_staff).where(managed_staff.c.id == staff_id).values(
+            **values, updated_at=int(time.time()), updated_by=actor,
+        ))
+        staff = _get_staff(conn, staff_id)
+        if values.get("enabled") is False:
+            _release_tickets(conn, staff_id)
+        elif "accounts" in values:
+            _release_tickets(conn, staff_id, staff["accounts"])
+        return staff
+
+
+def _release_tickets(conn, staff_id: str, retained_accounts: list[str] | None = None) -> None:
+    statement = update(support_tickets).where(
+        support_tickets.c.status == "assigned",
+        account_id_matches(support_tickets.c.assignee_id, staff_id),
+    )
+    if retained_accounts is not None:
+        retained = or_(*(account_id_matches(conversations.c.account_id, account) for account in retained_accounts))
+        statement = statement.where(
+            support_tickets.c.conversation_id.in_(select(conversations.c.id).where(~retained)),
+        )
+    conn.execute(statement.values(
+        status="waiting", assignee_id=None, assigned_at=None, handoff_reason="staff_unavailable",
+    ))
+
+
+def _public_fields():
+    return select(
+        managed_staff.c.id, managed_staff.c.role, managed_staff.c.accounts, managed_staff.c.enabled,
+        managed_staff.c.created_at, managed_staff.c.created_by,
+        managed_staff.c.updated_at, managed_staff.c.updated_by,
+    )
+
+
+def _get_staff(conn, staff_id: str) -> dict:
+    row = conn.execute(_public_fields().where(managed_staff.c.id == staff_id)).mappings().first()
+    if not row:
+        raise StaffNotFound
+    return _view(row)
+
+
+def _view(row) -> dict:
+    return {**row, "accounts": json.loads(row["accounts"])}
+
+
+def _account_json(accounts: list[str]) -> str:
+    return json.dumps(sorted(set(accounts)), ensure_ascii=False)

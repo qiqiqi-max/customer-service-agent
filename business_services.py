@@ -138,7 +138,9 @@ class LocalDatabaseBusinessDataService(BusinessDataService):
             _log_business_call("get_tracking", self.provider_name, account_id, started, result)
             return result
 
-        result = await asyncio.to_thread(tracking.get_tracking_info, tracking_number)
+        result = await asyncio.to_thread(
+            tracking.get_tracking_info, tracking_number, account_id=account_id, order_id=order.get("order_id"),
+        )
         _log_business_call("get_tracking", self.provider_name, account_id, started, result)
         return result
 

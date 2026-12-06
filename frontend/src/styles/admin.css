@@ -1,0 +1,67 @@
+.admin-staff-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-staff-row + .admin-staff-row {
+  border-top: 1px solid var(--line);
+}
+
+.admin-staff-summary {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+
+.admin-staff-summary h3 {
+  font-size: 14px;
+}
+
+.admin-staff-summary p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.admin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-issued-key,
+.admin-import-sample pre {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+
+.admin-issued-key {
+  user-select: all;
+}
+
+.admin-textarea {
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+.admin-json {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+}
+
+.field .admin-file-input {
+  padding: 5px 8px;
+}
+
+.admin-import-sample summary {
+  width: fit-content;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.admin-import-sample pre {
+  margin-top: 8px;
+}

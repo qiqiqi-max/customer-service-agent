@@ -12,6 +12,7 @@ from alembic import command
 from alembic.config import Config as AlembicConfig
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
     ForeignKey,
     Integer,
@@ -37,6 +38,21 @@ metadata = MetaData()
 def account_id_matches(column, account_id: str):
     """Apply exact account identity even when MySQL uses a case-insensitive collation."""
     return (column == account_id) & (cast(column, LargeBinary) == account_id.encode("utf-8"))
+
+managed_staff = Table(
+    "managed_staff",
+    metadata,
+    Column("id", String(100), primary_key=True),
+    Column("credential_digest", String(64), nullable=False, unique=True),
+    Column("role", String(20), nullable=False),
+    Column("accounts", Text, nullable=False),
+    Column("enabled", Boolean, nullable=False),
+    Column("created_at", BigInteger, nullable=False),
+    Column("created_by", String(100), nullable=False),
+    Column("updated_at", BigInteger, nullable=False),
+    Column("updated_by", String(100), nullable=False),
+)
+
 
 products = Table(
     "products",

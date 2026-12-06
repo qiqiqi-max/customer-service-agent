@@ -14,6 +14,7 @@ class StaffPrincipal:
     accounts: frozenset[str]
     can_approve_refunds: bool
     can_review_faq: bool
+    can_manage: bool = False
 
 
 AccountId = Annotated[str, StringConstraints(min_length=1, max_length=100, strip_whitespace=True)]
@@ -27,6 +28,7 @@ class _StaffCredential(BaseModel):
     accounts: list[AccountId] = Field(min_length=1)
     can_approve_refunds: bool = False
     can_review_faq: bool = False
+    can_manage: bool = False
 
 
 class _CustomerCredential(BaseModel):
@@ -59,7 +61,7 @@ def parse_staff_access(raw: str) -> dict[bytes, StaffPrincipal] | None:
         if not token.isascii() or any(char.isspace() or not char.isprintable() for char in token) or digest in result:
             raise ValueError("STAFF_ACCESS_JSON must use unique API keys with printable ASCII and no whitespace.")
         result[digest] = StaffPrincipal(
-            entry.id, frozenset(entry.accounts), entry.can_approve_refunds, entry.can_review_faq
+            entry.id, frozenset(entry.accounts), entry.can_approve_refunds, entry.can_review_faq, entry.can_manage,
         )
     return result
 
