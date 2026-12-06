@@ -25,18 +25,21 @@ type RequestOptions = {
   signal?: AbortSignal;
   /** Overrides the default business key, e.g. with the refund approver key. */
   apiKey?: string;
+  customerKey?: string;
   useModel?: boolean;
   modelConnection?: ModelConnection;
 };
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
-  const apiKey = options.apiKey ?? businessKey();
-  if (apiKey) {
-    headers["X-API-Key"] = apiKey;
+  if (options.customerKey !== undefined) {
+    headers["X-Customer-Key"] = options.customerKey;
+  } else {
+    const apiKey = options.apiKey ?? businessKey();
+    if (apiKey) headers["X-API-Key"] = apiKey;
   }
   const connection = options.modelConnection ?? (options.useModel ? loadModelConnection() : null);
   if (connection) {
@@ -55,7 +58,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   const payload = text ? safeJson(text) : {};
 
   if (!response.ok) {
-    throw new Error(extractError(payload, response.status));
+    throw new Error(extractError(payload, response.status, options.customerKey !== undefined));
   }
 
   return payload as T;
@@ -69,9 +72,10 @@ function safeJson(text: string): unknown {
   }
 }
 
-function extractError(payload: unknown, status: number): string {
+function extractError(payload: unknown, status: number, customer: boolean): string {
   const code = errorCode(payload);
   if (status === 401) {
+    if (customer) return "客户访问密钥缺失或无效。";
     return "访问密钥缺失或无效，请在「配置」页填写 API 密钥。";
   }
   if (status === 403 && code === "RefundApproverRequired") {

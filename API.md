@@ -461,6 +461,24 @@ In this mode, individual credentials replace `API_KEYS` and
 approval key field. The backend records the staff ID in refund audit fields.
 The legacy chat API scopes access using `metadata.account_id`.
 
+### Customer and staff tickets
+
+The customer portal at `/customer` uses `X-Customer-Key` from `CUSTOMER_ACCESS_JSON`. The API derives the customer account from the key. Staff ticket endpoints require a personal `STAFF_ACCESS_JSON` credential with the ticket account in its allowed scope.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/customer/tickets` | Create a ticket with `message` and optional `order_id`. The request returns the persisted ticket while the AI reply is generated. |
+| `GET /api/customer/tickets` and `GET /api/customer/tickets/{id}` | List the customer's tickets and read messages. |
+| `POST /api/customer/tickets/{id}/messages` | Save another customer message. Send a JSON body with `message`. |
+| `POST /api/customer/tickets/{id}/handoff` | Request a human agent. |
+| `GET /api/support/tickets?status=active` | Read the staff queue. Use `status=closed` for completed work. |
+| `GET /api/support/tickets/{id}` | Read a ticket and see staff attribution. |
+| `POST /api/support/tickets/{id}/claim` | Claim and take over the ticket. |
+| `POST /api/support/tickets/{id}/messages` | Reply as the assigned staff member. Send a JSON body with `message`. |
+| `POST /api/support/tickets/{id}/close` | Close the ticket as its assigned staff member. |
+
+Lists support `offset` and `limit`. Ticket detail includes `id`, `status`, `order_id` and `messages`. The possible statuses are `open`, `waiting`, `assigned` and `closed`. The final three states prevent the AI from adding a reply. Late AI results are discarded if a staff member takes over, a handoff is requested, or a newer customer message arrives. Closed tickets remain available to read and reject new messages.
+
 ### Save FAQ
 
 ```http

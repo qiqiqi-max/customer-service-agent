@@ -45,10 +45,27 @@ jobs:
         with:
           version: "0.11.16"
       - run: uv sync --frozen
-      - name: Check migrations and concurrent refunds on MySQL
+      - name: Check MySQL migrations and concurrent operations
         env:
           TEST_MYSQL_URL: mysql+pymysql://csa_test:csa_test@127.0.0.1:${{ job.services.mysql.ports[3306] }}/csa_test
         run: uv run pytest -q tests/test_mysql_integration.py
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the application for the MySQL browser test
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps --only-shell chromium
+      - name: Complete a support ticket in two browsers
+        working-directory: frontend
+        env:
+          TEST_TICKET_MYSQL_URL: mysql+pymysql://csa_test:csa_test@127.0.0.1:${{ job.services.mysql.ports[3306] }}/csa_test
+          TICKET_E2E_BASE_URL: http://127.0.0.1:4187
+        run: npm run test:e2e -- e2e/support-tickets.spec.ts
 
   frontend:
     runs-on: ubuntu-latest

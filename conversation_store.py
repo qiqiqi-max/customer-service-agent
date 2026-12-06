@@ -3,15 +3,33 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import case, desc, func, insert, select, update
+from sqlalchemy import case, desc, exists, func, insert, select, update
 
 import config
 from arkitect.types.llm.model import ArkChatRequest, ArkChatResponse
-from database import account_id_matches, conversations, get_engine, init_db, messages, tool_calls
+from database import account_id_matches, conversations, get_engine, init_db, messages, support_tickets, tool_calls
 
 
 class ConversationAccessError(Exception):
     pass
+
+
+class ManagedConversationError(Exception):
+    pass
+
+
+def is_managed_conversation(conversation_id: str, account_id: str) -> bool:
+    init_db()
+    with get_engine().connect() as conn:
+        return conn.scalar(select(conversations.c.id).where(
+            conversations.c.id == conversation_id,
+            account_id_matches(conversations.c.account_id, account_id),
+            managed_conversation_filter(),
+        )) is not None
+
+
+def managed_conversation_filter():
+    return exists(select(1).where(support_tickets.c.conversation_id == conversations.c.id))
 
 
 def ensure_conversation(
@@ -33,6 +51,10 @@ def ensure_conversation(
                 raise ConversationAccessError(
                     f"Conversation {resolved_id} does not belong to account {account_id}."
                 )
+            if conn.scalar(select(support_tickets.c.conversation_id).where(
+                support_tickets.c.conversation_id == resolved_id
+            )):
+                raise ManagedConversationError
             conn.execute(
                 update(conversations)
                 .where(conversations.c.id == resolved_id)
@@ -58,32 +80,16 @@ def record_chat_turn(
 ) -> None:
     init_db()
     user_message = _latest_message(request, "user")
-    assistant_text = _assistant_text(response)
-    bot_usage = (
-        response.bot_usage.model_dump(mode="json") if response.bot_usage else None
-    )
     with get_engine().begin() as conn:
         if user_message:
-            _insert_message(
+            append_message(
                 conn,
                 conversation_id,
                 "user",
                 user_message,
                 {"source": "chat_request"},
             )
-        if assistant_text:
-            _insert_message(
-                conn,
-                conversation_id,
-                "assistant",
-                assistant_text,
-                {
-                    "source": "chat_response",
-                    "model": response.model,
-                    "bot_usage": bot_usage,
-                },
-            )
-        _insert_tool_calls(conn, conversation_id, bot_usage)
+        assistant_text = append_agent_response(conn, conversation_id, response)
         conn.execute(
             update(conversations)
             .where(conversations.c.id == conversation_id)
@@ -131,11 +137,12 @@ def list_conversations(limit: int = 50, account_id: str | None = None, offset: i
         .order_by(desc(conversations.c.updated_at), desc(conversations.c.id))
         .offset(max(offset, 0))
         .limit(limit)
+        .where(~managed_conversation_filter())
     )
     if account_id:
         query = query.where(account_id_matches(conversations.c.account_id, account_id))
 
-    count_query = select(func.count()).select_from(conversations)
+    count_query = select(func.count()).select_from(conversations).where(~managed_conversation_filter())
     if account_id:
         count_query = count_query.where(account_id_matches(conversations.c.account_id, account_id))
     with get_engine().connect() as conn:
@@ -155,7 +162,7 @@ def get_conversation(
         conversations.c.title,
         conversations.c.created_at,
         conversations.c.updated_at,
-    ).where(conversations.c.id == conversation_id)
+    ).where(conversations.c.id == conversation_id, ~managed_conversation_filter())
     if account_id:
         query = query.where(account_id_matches(conversations.c.account_id, account_id))
 
@@ -181,14 +188,14 @@ def get_conversation(
     }
 
 
-def _insert_message(
+def append_message(
     conn,
     conversation_id: str,
     role: str,
     content: str,
     metadata: dict[str, Any],
-) -> None:
-    conn.execute(
+) -> int:
+    inserted = conn.execute(
         insert(messages).values(
             conversation_id=conversation_id,
             role=role,
@@ -197,6 +204,18 @@ def _insert_message(
             created_at=_now(),
         )
     )
+    return int(inserted.inserted_primary_key[0])
+
+
+def append_agent_response(conn, conversation_id: str, response: ArkChatResponse, source: str = "chat_response") -> str:
+    content = _assistant_text(response)
+    usage = response.bot_usage.model_dump(mode="json") if response.bot_usage else None
+    if content:
+        append_message(conn, conversation_id, "assistant", content, {
+            "source": source, "model": response.model, "bot_usage": usage,
+        })
+    _insert_tool_calls(conn, conversation_id, usage)
+    return content
 
 
 def _insert_tool_calls(conn, conversation_id: str, bot_usage: dict | None) -> None:

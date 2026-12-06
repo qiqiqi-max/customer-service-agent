@@ -100,9 +100,11 @@ def build_openai_tools(functions: list[str] | None) -> list[dict]:
     return tools
 
 
-def build_tool_executor(account_id: str) -> ToolExecutor:
+def build_tool_executor(account_id: str, allowed_tools: frozenset[str] | None = None) -> ToolExecutor:
     async def execute(tool_call: dict) -> Any:
         name = _tool_name(tool_call)
+        if allowed_tools is not None and name not in allowed_tools:
+            return {"error": "This tool is not available in customer chat."}
         arguments = _tool_arguments(tool_call)
         started = monotonic()
         try:

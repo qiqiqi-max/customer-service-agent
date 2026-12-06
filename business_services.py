@@ -188,9 +188,11 @@ class HttpBusinessDataService(BusinessDataService):
         self.timeout = timeout
 
     async def get_order(self, account_id: str, order_id: str) -> Any:
+        if order_id in {".", ".."} or "/" in order_id or "\\" in order_id:
+            raise BusinessServiceError("Invalid order ID", status_code=400)
         return await self._request(
             "GET",
-            f"/orders/{urllib.parse.quote(order_id)}",
+            f"/orders/{urllib.parse.quote(order_id, safe='')}",
             query={"account_id": account_id},
         )
 

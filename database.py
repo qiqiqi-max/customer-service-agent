@@ -121,6 +121,20 @@ conversations = Table(
     Column("updated_at", BigInteger, nullable=False, index=True),
 )
 
+support_tickets = Table(
+    "support_tickets",
+    metadata,
+    Column("conversation_id", String(100), ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True),
+    Column("status", String(16), nullable=False, index=True),
+    Column("order_id", String(100), nullable=True),
+    Column("assignee_id", String(100), nullable=True),
+    Column("assigned_at", BigInteger, nullable=True),
+    Column("handoff_reason", String(32), nullable=True),
+    Column("closed_by", String(100), nullable=True),
+    Column("closed_at", BigInteger, nullable=True),
+)
+
+
 messages = Table(
     "messages",
     metadata,

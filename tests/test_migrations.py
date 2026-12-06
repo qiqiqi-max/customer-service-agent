@@ -23,6 +23,9 @@ class TestMigrations(unittest.TestCase):
                 command.upgrade(alembic_config, "head")
                 head_columns = self._columns(db_path, "refund_requests")
                 self.assertTrue(FAQ_REVIEW_COLUMNS <= self._columns(db_path, "faq_candidates"))
+                self.assertIn("support_tickets", self._tables(db_path))
+                command.downgrade(alembic_config, "0006_faq_reviews")
+                self.assertNotIn("support_tickets", self._tables(db_path))
                 command.downgrade(alembic_config, "-1")
                 self.assertFalse(FAQ_REVIEW_COLUMNS & self._columns(db_path, "faq_candidates"))
                 command.downgrade(alembic_config, "-1")
@@ -30,10 +33,18 @@ class TestMigrations(unittest.TestCase):
                 command.upgrade(alembic_config, "head")
                 reupgraded_columns = self._columns(db_path, "refund_requests")
                 self.assertTrue(FAQ_REVIEW_COLUMNS <= self._columns(db_path, "faq_candidates"))
+                self.assertIn("support_tickets", self._tables(db_path))
 
         self.assertTrue(ACTOR_COLUMNS <= head_columns)
         self.assertFalse(ACTOR_COLUMNS & downgraded_columns)
         self.assertTrue(ACTOR_COLUMNS <= reupgraded_columns)
+
+    def _tables(self, db_path: str) -> list[str]:
+        engine = create_engine(f"sqlite:///{Path(db_path).as_posix()}")
+        try:
+            return inspect(engine).get_table_names()
+        finally:
+            engine.dispose()
 
     def _columns(self, db_path: str, table_name: str) -> set[str]:
         engine = create_engine(f"sqlite:///{Path(db_path).as_posix()}")

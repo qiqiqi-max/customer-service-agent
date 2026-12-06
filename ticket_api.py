@@ -1,0 +1,180 @@
+"""Customer and staff entry points for support tickets."""
+
+import asyncio
+from typing import Literal
+
+from arkitect.utils.context import get_headers, set_headers
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import Headers
+
+import ticket_store
+from business_services import BusinessServiceError, get_business_service
+from observability import log_event
+from staff_access import StaffPrincipal, key_digest
+
+
+class TicketMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    message: str = Field(min_length=1, max_length=4000)
+
+
+class NewTicket(TicketMessage):
+    order_id: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+async def customer_account(
+    request: Request,
+    key: str | None = Header(default=None, alias="X-Customer-Key"),
+) -> str:
+    credentials = getattr(request.app.state, "customer_access", {})
+    if not credentials:
+        raise HTTPException(503, "客户对话入口尚未启用。")
+    account_id = credentials.get(key_digest(key)) if key else None
+    if account_id is None:
+        raise HTTPException(401, "客户访问密钥缺失或无效。")
+    # Arkitect can forward request headers to its provider. Keep customer credentials local.
+    private_headers = {b"x-customer-key", b"authorization", b"x-api-key"}
+    set_headers(Headers(raw=[
+        (name, value) for name, value in get_headers().raw
+        if name not in private_headers and not name.startswith(b"x-llm-")
+    ]))
+    return account_id
+
+
+def _private_response(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+def ticket_router(authenticate_staff) -> APIRouter:
+    router = APIRouter(tags=["Support tickets"], dependencies=[Depends(_private_response)])
+
+    async def staff_only(staff: StaffPrincipal | None = Depends(authenticate_staff)) -> StaffPrincipal:
+        if staff is None:
+            raise HTTPException(401, "请在接入配置中填写个人客服密钥。")
+        return staff
+
+    @router.get("/api/customer/tickets")
+    async def customer_tickets(
+        account_id: str = Depends(customer_account),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=100),
+    ):
+        rows = await _store(ticket_store.list_tickets, frozenset({account_id}), "all", offset, limit)
+        return {"tickets": [_customer_view(row) for row in rows]}
+
+    @router.post("/api/customer/tickets", status_code=201)
+    async def open_ticket(payload: NewTicket, request: Request, account_id: str = Depends(customer_account)):
+        if payload.order_id:
+            try:
+                order = await get_business_service().get_order(account_id, payload.order_id)
+            except BusinessServiceError as exc:
+                if exc.status_code not in {400, 404}:
+                    raise HTTPException(502, "暂时无法验证订单，请稍后再试。") from exc
+                order = None
+            if (
+                not isinstance(order, dict)
+                or str(order.get("order_id", "")) != payload.order_id
+                or ("account_id" in order and str(order["account_id"]) != account_id)
+            ):
+                raise HTTPException(404, "该客户下找不到此订单。")
+        ticket_id, message_id = await _store(ticket_store.create_ticket, account_id, payload.message, payload.order_id)
+        _schedule_reply(request.app, ticket_id, account_id, message_id)
+        return await _customer_ticket(ticket_id, account_id)
+
+    @router.get("/api/customer/tickets/{ticket_id}")
+    async def customer_detail(ticket_id: str, account_id: str = Depends(customer_account)):
+        return await _customer_ticket(ticket_id, account_id)
+
+    @router.post("/api/customer/tickets/{ticket_id}/messages")
+    async def customer_message(
+        ticket_id: str, payload: TicketMessage, request: Request, account_id: str = Depends(customer_account),
+    ):
+        message_id = await _store(ticket_store.add_customer_message, ticket_id, account_id, payload.message)
+        if message_id is not None:
+            _schedule_reply(request.app, ticket_id, account_id, message_id)
+        return await _customer_ticket(ticket_id, account_id)
+
+    @router.post("/api/customer/tickets/{ticket_id}/handoff")
+    async def handoff(ticket_id: str, account_id: str = Depends(customer_account)):
+        await _store(ticket_store.request_handoff, ticket_id, account_id)
+        return await _customer_ticket(ticket_id, account_id)
+
+    @router.get("/api/support/tickets")
+    async def support_queue(
+        staff: StaffPrincipal = Depends(staff_only),
+        status: Literal["active", "closed"] = "active",
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=100),
+    ):
+        rows = await _store(ticket_store.list_tickets, staff.accounts, status, offset, limit)
+        return {"staff_id": staff.id, "tickets": rows}
+
+    @router.get("/api/support/tickets/{ticket_id}")
+    async def support_detail(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
+        return await _store(ticket_store.get_ticket, ticket_id, staff.accounts)
+
+    @router.post("/api/support/tickets/{ticket_id}/claim")
+    async def claim(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
+        await _store(ticket_store.claim_ticket, ticket_id, staff.accounts, staff.id)
+        return await _store(ticket_store.get_ticket, ticket_id, staff.accounts)
+
+    @router.post("/api/support/tickets/{ticket_id}/messages")
+    async def staff_message(ticket_id: str, payload: TicketMessage, staff: StaffPrincipal = Depends(staff_only)):
+        await _store(ticket_store.add_staff_message, ticket_id, staff.accounts, staff.id, payload.message)
+        return await _store(ticket_store.get_ticket, ticket_id, staff.accounts)
+
+    @router.post("/api/support/tickets/{ticket_id}/close")
+    async def close(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
+        await _store(ticket_store.close_ticket, ticket_id, staff.accounts, staff.id)
+        return await _store(ticket_store.get_ticket, ticket_id, staff.accounts)
+
+    return router
+
+
+async def _store(function, *args):
+    try:
+        return await asyncio.to_thread(function, *args)
+    except ticket_store.TicketNotFound as exc:
+        raise HTTPException(404, "工单不存在。") from exc
+    except ticket_store.TicketConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+async def _customer_ticket(ticket_id: str, account_id: str) -> dict:
+    return _customer_view(await _store(ticket_store.get_ticket, ticket_id, frozenset({account_id})))
+
+
+def _customer_view(ticket: dict) -> dict:
+    result = {key: value for key, value in ticket.items() if key not in {"assignee_id", "closed_by", "assigned_at"}}
+    if "messages" in result:
+        for message in result["messages"]:
+            message.pop("author_id", None)
+    return result
+
+
+def _schedule_reply(app: FastAPI, ticket_id: str, account_id: str, message_id: int) -> None:
+    # Own the task at application scope so client disconnects cannot cancel a persisted turn.
+    task = asyncio.create_task(_reply(app, ticket_id, account_id, message_id))
+    app.state.ticket_tasks.add(task)
+
+    def done(finished: asyncio.Task) -> None:
+        app.state.ticket_tasks.discard(finished)
+        if not finished.cancelled() and (error := finished.exception()) is not None:
+            log_event("ticket.reply_failed", level="error", ticket_id=ticket_id, error_type=type(error).__name__)
+
+    task.add_done_callback(done)
+
+
+async def _reply(app: FastAPI, ticket_id: str, account_id: str, message_id: int) -> None:
+    context = await _store(ticket_store.agent_history, ticket_id, account_id, message_id)
+    if context is None:
+        return
+    history, order_id = context
+    try:
+        response = await asyncio.wait_for(app.state.ticket_agent(account_id, ticket_id, history, order_id), timeout=45)
+    except Exception as exc:
+        log_event("ticket.agent_failed", level="warning", ticket_id=ticket_id, error_type=type(exc).__name__)
+        response = None
+    await _store(ticket_store.finish_agent_reply, ticket_id, account_id, message_id, response)

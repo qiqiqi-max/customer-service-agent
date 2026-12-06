@@ -3,7 +3,9 @@
 import asyncio
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from alembic import command
@@ -14,6 +16,7 @@ from sqlalchemy.engine import make_url
 
 import config
 import main
+from tests.test_support_tickets import AGENT, TEAMMATE, configure_ticket_access, create_ticket
 from conversation_store import ensure_conversation
 from data.orders import get_all_orders
 from data.refunds import RefundError, approve_refund, create_refund_request, execute_refund
@@ -112,3 +115,26 @@ def test_mysql_staff_scope_distinguishes_customer_ids_with_different_case(mysql,
         assert [row["id"] for row in response.json()["conversations"]] == [own]
         response = client.get(f"/api/conversations/{foreign}", params={"account_id": "integration-Scope"}, headers=headers)
         assert response.status_code == 404
+
+
+def test_mysql_concurrent_staff_claims_have_one_winner(mysql, monkeypatch):
+    engine, _ = mysql
+    configure_ticket_access(monkeypatch)
+    with TestClient(main.create_server().app) as client:
+        ticket = create_ticket(client, "并发认领工单")
+        path = f"/api/support/tickets/{ticket['id']}/claim"
+        start = Barrier(2)
+
+        def claim(headers):
+            start.wait(timeout=5)
+            return client.post(path, headers=headers)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = list(pool.map(claim, (AGENT, TEAMMATE)))
+        assert sorted(result.status_code for result in attempts) == [200, 409]
+        winner = next(result.json()["assignee_id"] for result in attempts if result.status_code == 200)
+        with engine.connect() as conn:
+            record = conn.execute(text(
+                "SELECT status, assignee_id FROM support_tickets WHERE conversation_id = :id"
+            ), {"id": ticket["id"]}).one()
+        assert tuple(record) == ("assigned", winner)

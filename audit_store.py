@@ -4,6 +4,7 @@ import json
 import time
 
 from sqlalchemy import case, desc, insert, select, update
+from conversation_store import managed_conversation_filter
 
 from database import (
     account_id_matches,
@@ -135,6 +136,7 @@ def list_tool_calls(
                 )
             )
             .where(tool_calls.c.conversation_id == conversation_id)
+            .where(~managed_conversation_filter())
             .where(account_id_matches(conversations.c.account_id, account_id))
             .order_by(desc(tool_calls.c.created_at), desc(tool_calls.c.id))
             .limit(limit)

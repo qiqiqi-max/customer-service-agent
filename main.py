@@ -3,8 +3,10 @@
 
 import asyncio
 import hashlib
+import json
 import os
 import time
+from contextlib import aclosing
 from pathlib import Path
 from typing import AsyncIterable, List, Literal, Optional, Union
 from uuid import uuid4
@@ -25,9 +27,11 @@ from database import check_database, migrate_database
 from conversation_store import (
     attach_conversation_metadata,
     ConversationAccessError,
+    ManagedConversationError,
     ensure_conversation,
     get_conversation,
     init_db,
+    is_managed_conversation,
     list_conversations,
     record_chat_turn,
 )
@@ -50,7 +54,8 @@ from llm_provider import (
 from model_connection import current_model_connection, provider_catalog, use_model_connection
 from proxy_config import normalize_proxy_exclusions
 from sdk_tool_trace import capture_sdk_tool_calls
-from staff_access import StaffPrincipal, key_digest, parse_staff_access, require_account_access
+from staff_access import StaffPrincipal, key_digest, parse_customer_access, parse_staff_access, require_account_access
+from ticket_api import ticket_router
 from mock_agent import make_mock_chat_response, stream_mock_response
 from next_question import next_question_chat
 from observability import configure_observability, elapsed_ms, log_event, monotonic
@@ -95,22 +100,29 @@ FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 async def custom_support_chat(
     request: ArkChatRequest,
 ) -> AsyncIterable[Union[ArkChatCompletionChunk, ArkChatResponse]]:
+    async with aclosing(support_chat(request)) as replies:
+        async for reply in replies:
+            yield reply
+
+
+async def support_chat(
+    request: ArkChatRequest, ticket_id: str | None = None,
+) -> AsyncIterable[Union[ArkChatCompletionChunk, ArkChatResponse]]:
     meta_data = request.metadata if request.metadata else {}
     account_id = meta_data.get("account_id", "test")
-    try:
-        conversation_id = await asyncio.to_thread(
-            ensure_conversation,
-            meta_data.get("conversation_id"),
-            account_id,
-        )
-    except ConversationAccessError as exc:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "ConversationAccessDenied",
-                "message": str(exc),
-            },
-        ) from exc
+    conversation_id = ticket_id
+    if conversation_id is None:
+        try:
+            conversation_id = await asyncio.to_thread(
+                ensure_conversation, meta_data.get("conversation_id"), account_id,
+            )
+        except ManagedConversationError as exc:
+            raise _managed_conversation() from exc
+        except ConversationAccessError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "ConversationAccessDenied", "message": str(exc)},
+            ) from exc
 
     log_event(
         "chat.request",
@@ -123,7 +135,8 @@ async def custom_support_chat(
 
     if mock_mode and current_model_connection() is None:
         started = monotonic()
-        response = await make_mock_chat_response(request)
+        response = (await make_mock_chat_response(request, customer_portal=True)
+                    if ticket_id is not None else await make_mock_chat_response(request))
         log_event(
             "chat.mock_response",
             account_id=account_id,
@@ -131,7 +144,8 @@ async def custom_support_chat(
             duration_ms=elapsed_ms(started),
         )
         attach_conversation_metadata(response, conversation_id)
-        await asyncio.to_thread(record_chat_turn, conversation_id, request, response)
+        if ticket_id is None:
+            await asyncio.to_thread(record_chat_turn, conversation_id, request, response)
         if request.stream:
             async for chunk in stream_mock_response(response):
                 yield chunk
@@ -148,6 +162,17 @@ async def custom_support_chat(
         products = [*await asyncio.to_thread(get_products)]
 
     tools, system_prompt = register_support_functions(functions, products, account_id)
+    if ticket_id is not None:
+        system_prompt = (
+            "你是商家的在线客服。依据知识库与订单、物流查询结果回答客户，"
+            "资料不足时说明情况。客户要求人工服务、退款申请或审批时，请引导点击「转人工」。"
+            "请在对话中直接说明处理结果。"
+            if language == "zh" else
+            "You are the merchant's support agent. Answer with verified knowledge, order and tracking data. "
+            "For a refund or a human support request, direct the customer to the handoff button."
+        )
+        if linked_order := meta_data.get("linked_order_id"):
+            system_prompt += "\nLinked order ID verified for this ticket: " + json.dumps(linked_order, ensure_ascii=False)
     messages = [ArkMessage(role="system", content=system_prompt)]
     messages.extend(request.messages)
 
@@ -197,13 +222,16 @@ async def custom_support_chat(
             provider_messages.append(ArkMessage(role="system", content=knowledge_prompt))
         provider_kwargs = {
             "tools": build_openai_tools(functions),
-            "tool_executor": build_tool_executor(account_id),
+            "tool_executor": build_tool_executor(
+                account_id, frozenset({"order_check", "pack_track"}) if ticket_id is not None else None,
+            ),
         }
         if not request.stream:
             response = await run_openai_compatible_chat(provider_messages, **provider_kwargs)
             _append_action_detail(response, action_detail)
             attach_conversation_metadata(response, conversation_id)
-            await asyncio.to_thread(record_chat_turn, conversation_id, request, response)
+            if ticket_id is None:
+                await asyncio.to_thread(record_chat_turn, conversation_id, request, response)
             yield response
             return
 
@@ -325,7 +353,7 @@ async def custom_support_chat(
                 extra_body={"thinking": {"type": "disabled"}},
             )
         finally:
-            if resp is None and sdk_tool_action.tool_details:
+            if ticket_id is None and resp is None and sdk_tool_action.tool_details:
                 failed_response = _text_response(
                     response_id=None, model=endpoint_id, text="", bot_usage=None,
                     conversation_id=conversation_id,
@@ -349,7 +377,8 @@ async def custom_support_chat(
         if sdk_tool_action.tool_details:
             _append_action_detail(resp, sdk_tool_action.model_copy(deep=True))
         attach_conversation_metadata(resp, conversation_id)
-        await asyncio.to_thread(record_chat_turn, conversation_id, request, resp)
+        if ticket_id is None:
+            await asyncio.to_thread(record_chat_turn, conversation_id, request, resp)
         yield resp
 
 
@@ -551,9 +580,22 @@ async def scoped_account_query(
     return account_id
 
 
-def authorize_legacy_chat(http_request: Request, chat: ArkChatRequest) -> None:
+async def authorize_legacy_chat(http_request: Request, chat: ArkChatRequest) -> None:
     metadata = chat.metadata or {}
-    require_account_access(getattr(http_request.state, "staff", None), metadata.get("account_id", "test"))
+    account_id = metadata.get("account_id", "test")
+    require_account_access(getattr(http_request.state, "staff", None), account_id)
+    conversation_id = metadata.get("conversation_id")
+    if isinstance(conversation_id, str) and isinstance(account_id, str) and await asyncio.to_thread(
+        is_managed_conversation, conversation_id, account_id,
+    ):
+        raise _managed_conversation()
+
+
+def _managed_conversation() -> HTTPException:
+    return HTTPException(status_code=409, detail={
+        "code": "ManagedConversation",
+        "message": "请通过客户对话入口或客服待办处理此工单。",
+    })
 
 
 async def conversations(
@@ -930,6 +972,23 @@ async def _run_non_stream_chat(request: ArkChatRequest) -> ArkChatResponse:
     return await _collect_first_response(custom_support_chat, request)
 
 
+async def generate_ticket_reply(
+    account_id: str, ticket_id: str, history: list[dict], order_id: str | None,
+) -> ArkChatResponse:
+    request = ArkChatRequest(
+        model="customer-service-agent",
+        messages=[ArkMessage(**message) for message in history],
+        stream=False,
+        metadata={"account_id": account_id, "conversation_id": ticket_id,
+                  "linked_order_id": order_id,
+                  "support_functions": ["package_track", "product_description"]},
+    )
+    async for reply in support_chat(request, ticket_id=ticket_id):
+        if isinstance(reply, ArkChatResponse):
+            return reply
+    raise RuntimeError("The agent returned no ticket reply.")
+
+
 async def _collect_first_response(runnable, request: ArkChatRequest) -> ArkChatResponse:
     target = getattr(runnable, "__wrapped__", runnable)
     async for item in target(request):
@@ -1057,6 +1116,15 @@ def configure_runtime() -> None:
 
 def create_server() -> BotServer:
     staff_access = parse_staff_access(os.getenv("STAFF_ACCESS_JSON", ""))
+    customer_access = parse_customer_access(os.getenv("CUSTOMER_ACCESS_JSON", ""))
+    if customer_access:
+        if staff_access is None:
+            raise ValueError("CUSTOMER_ACCESS_JSON requires STAFF_ACCESS_JSON.")
+        if customer_access.keys() & staff_access.keys():
+            raise ValueError("Customer and staff keys must be different.")
+        assigned_accounts = set().union(*(staff.accounts for staff in staff_access.values()))
+        if not assigned_accounts.issuperset(customer_access.values()):
+            raise ValueError("Every customer credential must have a staff member assigned to its account.")
     normalize_proxy_exclusions()
     server: BotServer = BotServer(
         runner=get_runner(custom_support_chat),
@@ -1077,6 +1145,9 @@ def create_server() -> BotServer:
         },
     )
     server.app.state.staff_access = staff_access
+    server.app.state.customer_access = customer_access
+    server.app.state.ticket_agent = generate_ticket_reply
+    server.app.state.ticket_tasks = set()
     # BotServer installs its own unguarded chat routes during construction.
     # Replace them before registering the authenticated application endpoints.
     server.app.router.routes[:] = [
@@ -1145,8 +1216,10 @@ def register_routes(server: BotServer) -> BotServer:
     server.app.add_api_route("/", redirect_to_workbench, methods=["GET"])
     server.app.add_api_route("/demo", redirect_to_workbench, methods=["GET"])
     server.app.add_api_route("/workbench", workbench_page, methods=["GET"])
+    server.app.add_api_route("/customer", workbench_page, methods=["GET"])
     server.app.add_api_route("/health", health_check, methods=["GET"])
     server.app.add_api_route("/ready", readiness_check, methods=["GET"])
+    server.app.include_router(ticket_router(require_api_key))
     if FRONTEND_ASSETS_DIR.exists():
         server.app.mount(
             "/assets",

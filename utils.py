@@ -10,7 +10,7 @@
 # limitations under the License.
 
 import inspect
-from typing import AsyncIterable, Callable, List
+from typing import AsyncIterable, Awaitable, Callable, List
 
 from config import ark_api_key, use_server_auth
 from fastapi import HTTPException, Request
@@ -36,7 +36,7 @@ def get_auth_header() -> dict:
 
 def get_handler(
     runnable_func: Callable[[RequestType], AsyncIterable[ResponseType]],
-    authorize: Callable[[Request, RequestType], None] | None = None,
+    authorize: Callable[[Request, RequestType], Awaitable[None]] | None = None,
 ):
     async def handler(
         http_request: Request,
@@ -47,7 +47,7 @@ def get_handler(
                 req_cls=get_request_cls(inspect.signature(runnable_func)),
             )
             if authorize is not None:
-                authorize(http_request, request)
+                await authorize(http_request, request)
             runner = get_runner(runnable_func)
             if request.stream:
                 generator = runner.astream(request)

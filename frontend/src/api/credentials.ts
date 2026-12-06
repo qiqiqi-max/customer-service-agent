@@ -1,6 +1,7 @@
 // Keys live in sessionStorage so they are dropped when the tab closes.
 const API_KEY = "csa.apiKey";
 const APPROVER_KEY = "csa.refundApproverKey";
+const CUSTOMER_KEY = "csa.customerKey";
 
 export type Credentials = {
   apiKey: string;
@@ -38,6 +39,14 @@ export function saveCredentials(credentials: Credentials) {
 
 export function clearCredentials() {
   saveCredentials({ apiKey: "", approverKey: "" });
+}
+
+export function loadCustomerKey(): string {
+  return read(CUSTOMER_KEY);
+}
+
+export function saveCustomerKey(key: string) {
+  write(CUSTOMER_KEY, key.trim());
 }
 
 /** Key for regular business calls. An approver key is accepted there too. */

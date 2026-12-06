@@ -50,10 +50,11 @@ def _make_response(text: str, bot_usage: BotUsage | None = None) -> ArkChatRespo
     )
 
 
-async def make_mock_chat_response(request: ArkChatRequest) -> ArkChatResponse:
+async def make_mock_chat_response(request: ArkChatRequest, *, customer_portal: bool = False) -> ArkChatResponse:
     text = _last_user_text(request)
     metadata = request.metadata or {}
     account_id = metadata.get("account_id") or "100000"
+    linked_order_id = metadata.get("linked_order_id") if customer_portal else None
     selected_products = metadata.get("product_list") or list(get_products())
     selected_functions = set(metadata.get("support_functions") or [])
     service = get_business_service()
@@ -61,8 +62,14 @@ async def make_mock_chat_response(request: ArkChatRequest) -> ArkChatResponse:
     tool_details: List[ToolDetail] = []
     lowered = text.lower()
 
-    if _should_mock_order(selected_functions, text, lowered):
-        order_result = await service.get_all_orders(account_id)
+    if customer_portal and _mentions_refund(text, lowered):
+        answer = "退款需要人工客服核对，请点击「转人工」。" if language == "zh" else "Please request a human agent for your refund."
+    elif _should_mock_order(selected_functions, text, lowered):
+        if linked_order_id:
+            order = await service.get_order(account_id, linked_order_id)
+            order_result = [order] if isinstance(order, dict) else []
+        else:
+            order_result = await service.get_all_orders(account_id)
         tool_details.append(
             ToolDetail(
                 name="order_check",
@@ -72,7 +79,10 @@ async def make_mock_chat_response(request: ArkChatRequest) -> ArkChatResponse:
                 completed_at=_now_ms(),
             )
         )
-        if language == "zh":
+        if customer_portal:
+            statuses = [f"{row['order_id']} · {row['status']}" for row in order_result if isinstance(row, dict)]
+            answer = "\n".join(statuses) or ("暂未查到订单。" if language == "zh" else "No orders found.")
+        elif language == "zh":
             answer = (
                 f"亲，已查到账号 {account_id} 下共有 {len(order_result)} 笔订单。"
                 "右侧可以查看订单状态和商品信息。"
@@ -83,7 +93,11 @@ async def make_mock_chat_response(request: ArkChatRequest) -> ArkChatResponse:
                 "You can review the order details on the right."
             )
     elif _should_mock_logistics(selected_functions, text, lowered):
-        order_list = await service.get_all_orders(account_id)
+        if linked_order_id:
+            order = await service.get_order(account_id, linked_order_id)
+            order_list = [order] if isinstance(order, dict) else []
+        else:
+            order_list = await service.get_all_orders(account_id)
         shipped = next(
             (item for item in order_list if item.get("tracking_number")),
             None,
@@ -105,7 +119,13 @@ async def make_mock_chat_response(request: ArkChatRequest) -> ArkChatResponse:
                 completed_at=_now_ms(),
             )
         )
-        if language == "zh":
+        if customer_portal:
+            status = tracking_result.get("current_status") if isinstance(tracking_result, dict) else None
+            if status:
+                answer = f"物流状态：{status}" if language == "zh" else f"Tracking status: {status}"
+            else:
+                answer = "暂未查到配送进度。" if language == "zh" else "No tracking update is available."
+        elif language == "zh":
             answer = "亲，已帮您查询物流，最新配送节点已同步到右侧结果面板。"
         else:
             answer = "I checked the shipment. The latest tracking update is shown on the right."
@@ -138,6 +158,9 @@ async def make_mock_chat_response(request: ArkChatRequest) -> ArkChatResponse:
             if language == "zh"
             else "I simulated a refund request for you. The status is shown on the right."
         )
+    elif customer_portal:
+        answer = ("请补充订单或售后问题，也可以点击「转人工」。"
+                  if language == "zh" else "Tell me about the order or request a human agent.")
     else:
         product_names = [str(item) for item in selected_products[:3]]
         product_output = [

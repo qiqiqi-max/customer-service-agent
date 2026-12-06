@@ -77,6 +77,19 @@ customer-service-agent/
 
 ## 核心流程
 
+### 客户对话与人工工单
+
+客户从 `/customer` 进入，客服在 `/workbench` 的「客服待办」认领和处理工单。客户可以新建对话并选填订单号，服务端会验证订单归属。AI 先接待，客户也可以随时转人工。员工认领后，由该员工回复和结单。消息、工单状态、负责人以及结单时间会保存在数据库中，客户可以重新打开历史对话查看结果。
+
+在 `.env.local` 中配置两个入口的访问密钥。同一个客户账号必须包含在至少一位客服的授权范围中，每位客服使用不同的 ID。下面的值是占位符，使用时替换为两个独立的随机密钥。
+
+```env
+STAFF_ACCESS_JSON=[{"id":"agent-1","api_key":"replace-with-random-staff-key","accounts":["100000"]}]
+CUSTOMER_ACCESS_JSON=[{"account_id":"100000","api_key":"replace-with-random-customer-key"}]
+```
+
+启动工作台时运行 `alembic upgrade head`，当前工单迁移版本为 `0007_support_tickets`。客服在「接入配置」填写个人密钥。正式环境使用服务端模型配置和实际业务数据，工单状态和消息保存在同一个数据库。
+
 1. 客户在工作台发起问题。
 2. 后端接收消息，整理会话上下文、商品范围和账户信息。
 3. Agent 根据问题检索知识库，必要时调用订单、物流、退款工具。
@@ -243,6 +256,7 @@ Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `
 - 后端和中文 FAQ 检索回归运行 `uv run pytest -q`。
 - 浏览器测试在 `frontend/` 下运行 `npm ci`、`npx playwright install --only-shell chromium` 和 `npm run test:e2e`。
 - MySQL 集成测试将 `TEST_MYSQL_URL` 指向空的专用 MySQL 8.0 数据库 `csa_test`，再运行 `uv run pytest -q tests/test_mysql_integration.py`。测试会在该库执行迁移、并发退款和回滚。
+- 客户与客服的浏览器联调使用独立的 MySQL 测试库。构建前端后，将 `TEST_TICKET_MYSQL_URL` 指向专用 `csa_ticket_test` 库，将 `TICKET_E2E_BASE_URL` 设为 `http://127.0.0.1:4187`，在 `frontend/` 运行 `npm run test:e2e -- e2e/support-tickets.spec.ts`。测试会启动后端，写入测试工单，并验证客服接管、回复、结单和刷新后恢复。
 
 ## 验证状态
 
@@ -254,7 +268,7 @@ Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `
 - 多轮会话质检会拒绝未形成完整客户提问和客服回复的会话。
 - 后端健康检查接口可用，`/ready` 会对数据库执行一次真实查询。
 - 商品列表和会话列表接口可用。
-- MySQL 迁移已到 `0005_refund_actors`，空库可以从头执行 `alembic upgrade head`。
+- MySQL 迁移已到 `0007_support_tickets`，空库可以从头执行 `alembic upgrade head`。
 - MySQL 启动数据脚本支持非破坏式补齐和手动重置。
 
 需要注意：真实 AI 对话依赖有效的模型 API Key、模型名和知识库配置。使用占位环境变量时，`/api/chat` 可能返回模型配置错误，这是预期的配置问题，不是前端或数据库启动问题。

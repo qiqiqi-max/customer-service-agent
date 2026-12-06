@@ -1,0 +1,116 @@
+import { RotateCcw, Send } from "lucide-react";
+import { useState } from "react";
+import type { FormEvent } from "react";
+import { ticketsApi } from "../api/tickets";
+import type { SupportTicket } from "../api/tickets";
+import { TicketList, TicketStatusLabel, TicketThread } from "../components/TicketThread";
+import { useTicketFeed } from "../lib/useTicketFeed";
+
+export function SupportQueueView() {
+  const [status, setStatus] = useState<"active" | "closed">("active");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const feed = useTicketFeed(null, status, selectedId, page, busy);
+  const ticket = feed.ticket;
+  const canClaim = ticket?.status === "open" || ticket?.status === "waiting";
+  const ownsTicket = ticket?.status === "assigned" && ticket.assignee_id === feed.list?.staff_id;
+
+  function select(id: string | null) {
+    setSelectedId(id);
+    setDraft("");
+    setError("");
+  }
+
+  function filter(next: "active" | "closed") {
+    setStatus(next);
+    setPage(0);
+    select(null);
+  }
+
+  async function mutate(action: () => Promise<SupportTicket>, clearDraft = false) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      feed.update(await action());
+      if (clearDraft) setDraft("");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "工单操作失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (ticket && draft.trim() && ownsTicket) {
+      void mutate(() => ticketsApi.reply(ticket.id, draft.trim()), true);
+    }
+  }
+
+  return (
+    <div className="page ticket-workspace">
+      <aside className="panel ticket-sidebar" aria-label="工单队列">
+        <div className="panel-head">
+          <h2>工单队列</h2>
+          <button type="button" className="icon-btn" title="刷新工单" onClick={feed.refresh} disabled={busy}>
+            <RotateCcw size={15} />
+          </button>
+        </div>
+        <div className="ticket-filters">
+          <button className={`btn sm ${status === "active" ? "is-active" : ""}`} type="button"
+            aria-pressed={status === "active"} disabled={busy} onClick={() => filter("active")}>待处理</button>
+          <button className={`btn sm ${status === "closed" ? "is-active" : ""}`} type="button"
+            aria-pressed={status === "closed"} disabled={busy} onClick={() => filter("closed")}>已结单</button>
+        </div>
+        {feed.error && <p className="ticket-error ticket-inset" role="alert">{feed.error}</p>}
+        <fieldset className="ticket-fieldset" disabled={busy}>
+          <TicketList tickets={feed.list?.tickets ?? []} selectedId={selectedId} onSelect={select} page={page} onPage={setPage} />
+        </fieldset>
+      </aside>
+      <section className="panel ticket-detail" aria-label="工单详情">
+        <div className="panel-head">
+          <h2>{ticket?.title ?? "工单详情"}</h2>
+          {ticket && <TicketStatusLabel status={ticket.status} />}
+        </div>
+        {ticket ? (
+          <>
+            <dl className="ticket-facts">
+              <div><dt>客户</dt><dd>{ticket.account_id}</dd></div>
+              {ticket.order_id && <div><dt>订单</dt><dd>{ticket.order_id}</dd></div>}
+              {ticket.assignee_id && <div><dt>负责人</dt><dd>{ticket.assignee_id}</dd></div>}
+              {ticket.closed_by && <div><dt>结单人</dt><dd>{ticket.closed_by}</dd></div>}
+            </dl>
+            <TicketThread ticket={ticket} />
+            {error && <p className="ticket-error ticket-inset" role="alert">{error}</p>}
+            {canClaim && (
+              <div className="ticket-actions ticket-inset">
+                <button className="btn primary" type="button" disabled={busy}
+                  onClick={() => void mutate(() => ticketsApi.claim(ticket.id))}>认领并接管</button>
+              </div>
+            )}
+            {ownsTicket && (
+              <form className="ticket-composer" onSubmit={send}>
+                <label className="field">
+                  <span>人工回复</span>
+                  <textarea rows={3} maxLength={4000} required value={draft} disabled={busy}
+                    onChange={event => setDraft(event.target.value)} />
+                </label>
+                <div className="ticket-actions">
+                  <button className="btn" type="button" disabled={busy}
+                    onClick={() => void mutate(() => ticketsApi.close(ticket.id))}>结单</button>
+                  <button className="btn primary" disabled={busy || !draft.trim()} type="submit">
+                    <Send size={15} />发送回复
+                  </button>
+                </div>
+              </form>
+            )}
+          </>
+        ) : <p className="ticket-empty">{selectedId && !feed.error ? "正在加载工单。" : "选择工单以查看对话。"}</p>}
+      </section>
+    </div>
+  );
+}

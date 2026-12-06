@@ -1,4 +1,4 @@
-import { ClipboardCheck, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings } from "lucide-react";
+import { ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import { DEFAULT_ACCOUNT_ID, FUNCTION_LABELS, SCENARIOS } from "./data/workbench";
@@ -21,9 +21,11 @@ import { HistoryView } from "./views/HistoryView";
 import { ProductsView } from "./views/ProductsView";
 import { QualityView } from "./views/QualityView";
 import { SettingsView } from "./views/SettingsView";
+import { SupportQueueView } from "./views/SupportQueueView";
 
 const viewItems = [
   { id: "desk", label: "客户接待", title: "客户接待", subtitle: "接待工作台", icon: MessageSquareText },
+  { id: "support", label: "客服待办", title: "客服待办", subtitle: "查看客户工单和人工接待进度", icon: ClipboardList },
   { id: "history", label: "历史会话", title: "历史会话", subtitle: "查询与管理接待记录", icon: History },
   { id: "products", label: "商品货架", title: "商品货架", subtitle: "管理推荐商品与服务能力", icon: PackageCheck },
   { id: "quality", label: "质检复盘", title: "质检复盘", subtitle: "会话质检与知识沉淀", icon: ClipboardCheck },
@@ -507,6 +509,9 @@ export function App() {
             <p>{activeViewItem.subtitle}</p>
           </div>
           <div className="page-actions">
+            {activeView === "support" ? (
+              <a className="btn" href="/customer" target="_blank" rel="noopener noreferrer">打开客户入口</a>
+            ) : <>
             <label className="account-field" title="客户账号">
               <span>账号</span>
               <input
@@ -530,6 +535,7 @@ export function App() {
               <Plus size={16} />
               <span className="btn-text">新接待</span>
             </button>
+            </>}
             {activeView === "desk" && (
               <button
                 aria-pressed={contextOpen}
@@ -591,6 +597,8 @@ export function App() {
               onPageSize={(pageSize) => loadConversations(accountId, 1, pageSize)}
             />
           )}
+
+          {activeView === "support" && <SupportQueueView />}
 
           {activeView === "products" && (
             <ProductsView

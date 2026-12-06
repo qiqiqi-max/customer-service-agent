@@ -29,6 +29,13 @@ class _StaffCredential(BaseModel):
     can_review_faq: bool = False
 
 
+class _CustomerCredential(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    account_id: AccountId
+    api_key: SecretStr = Field(min_length=1)
+
+
 def key_digest(token: str) -> bytes:
     return sha256(token.encode("utf-8")).digest()
 
@@ -43,6 +50,8 @@ def parse_staff_access(raw: str) -> dict[bytes, StaffPrincipal] | None:
 
     if not entries:
         raise ValueError("STAFF_ACCESS_JSON must contain at least one staff credential.")
+    if len({entry.id for entry in entries}) != len(entries):
+        raise ValueError("STAFF_ACCESS_JSON must use unique staff IDs.")
     result = {}
     for entry in entries:
         token = entry.api_key.get_secret_value()
@@ -52,6 +61,23 @@ def parse_staff_access(raw: str) -> dict[bytes, StaffPrincipal] | None:
         result[digest] = StaffPrincipal(
             entry.id, frozenset(entry.accounts), entry.can_approve_refunds, entry.can_review_faq
         )
+    return result
+
+
+def parse_customer_access(raw: str) -> dict[bytes, str]:
+    if not raw:
+        return {}
+    try:
+        credentials = TypeAdapter(list[_CustomerCredential]).validate_json(raw)
+    except ValidationError:
+        raise ValueError("CUSTOMER_ACCESS_JSON must contain customer account IDs and keys.") from None
+    result = {}
+    for entry in credentials:
+        token = entry.api_key.get_secret_value()
+        digest = key_digest(token)
+        if not token.isascii() or any(char.isspace() or not char.isprintable() for char in token) or digest in result:
+            raise ValueError("CUSTOMER_ACCESS_JSON must use unique API keys with printable ASCII and no whitespace.")
+        result[digest] = entry.account_id
     return result
 
 
