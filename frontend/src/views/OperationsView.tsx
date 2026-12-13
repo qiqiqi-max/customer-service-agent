@@ -41,7 +41,7 @@ function Trace({ run }: { run: Run }) {
     <ol>{run.stages.map((stage, index) => <li key={index}>
       <span>{labels[stage.name] ?? stage.name}{stage.ok === false ? " · 异常" : ""}
         {stage.hits !== undefined && ` · ${stage.hits} 条`}{stage.used ? " · 已使用" : ""}</span>
-      <i><b style={{ width: Math.min(100, stage.duration_ms / Math.max(1, run.duration_ms) * 100) + "%" }} /></i>
+      <i aria-hidden="true"><b style={{ width: Math.min(100, stage.duration_ms / Math.max(1, run.duration_ms) * 100) + "%" }} /></i>
       <span>{ms(stage.duration_ms)}</span>
     </li>)}</ol>
   </details>;
@@ -63,9 +63,9 @@ function Overview({ report }: { report: Report }) {
     <div className="ops-panels">
       <section className="panel">
         <div className="panel-head"><h2>每日新会话</h2><small>按北京时间统计</small></div>
-        <div className="ops-chart" tabIndex={0} aria-label="每日新会话数量">
+        <div className="ops-chart" role="region" tabIndex={0} aria-label="每日新会话数量">
           {trend.map(d => <div key={d.date} title={d.date + " · " + d.count + " 次"}>
-            <b>{d.count}</b><i style={{ height: Math.max(2, d.count / max * 113) }} /><small>{d.date.slice(5)}</small>
+            <b>{d.count}</b><i aria-hidden="true" style={{ height: Math.max(2, d.count / max * 113) }} /><small>{d.date.slice(5)}</small>
           </div>)}
         </div>
       </section>

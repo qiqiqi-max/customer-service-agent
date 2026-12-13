@@ -1,5 +1,6 @@
-import { ArrowUpRight, Check, Loader2, MessageSquareText, Send } from "lucide-react";
+import { ChevronRight, Check, Loader2, Send } from "lucide-react";
 import { FormEvent, KeyboardEvent, useEffect, useRef } from "react";
+import { ConversationList } from "../components/ConversationList";
 import { ContextPanel } from "../components/ContextPanel";
 import { Popover } from "../components/Popover";
 import { SCENARIOS, SUPPORT_FUNCTIONS } from "../data/workbench";
@@ -55,7 +56,11 @@ export function DeskView(props: {
 
   return (
     <div className="desk">
-      <section className="chat panel">
+      <aside className="conversation-rail" aria-labelledby="desk-recent-heading">
+        <h2 id="desk-recent-heading">最近会话</h2>
+        <ConversationList items={props.conversations} activeId={props.conversationId} onOpen={props.onOpenConversation} />
+      </aside>
+      <section className="chat panel" aria-label="会话内容">
         <div className="chat-toolbar">
           <Popover label="场景" value={props.activeScenario.label}>
             {(close) => SCENARIOS.map((scenario) => {
@@ -118,35 +123,27 @@ export function DeskView(props: {
           </span>
         </div>
 
-        <div className="message-list" ref={listRef} aria-live="polite">
+        <div className="message-list" ref={listRef} role="log" aria-label="会话消息" aria-live="polite">
           {hasConversation ? (
             props.messages.map((message, index) => (
               <MessageItem key={`${message.role}-${index}`} message={message} />
             ))
           ) : (
-            <div className="welcome">
-              <div className="welcome-heading">
-                <div className="welcome-icon"><MessageSquareText size={23} strokeWidth={1.5} /></div>
-                <div>
-                  <p className="welcome-eyebrow">{props.activeScenario.label}</p>
-                  <h2>开始客户接待</h2>
-                </div>
-              </div>
-              <p>在下方输入客户消息，或选择常用问题开始接待。</p>
+            <section className="draft-sheet">
+              <h2>新会话</h2>
               {props.messages.map((message, index) => (
                 <MessageItem key={`${message.role}-${index}`} message={message} />
               ))}
-              <div className="prompt-section-title">常用问题<span>点击填入输入框</span></div>
+              <h3 className="prompt-section-title">常用问题</h3>
               <div className="prompt-list">
-                {props.activeScenario.prompts.map((prompt, index) => (
+                {props.activeScenario.prompts.map((prompt) => (
                   <button key={prompt} className="prompt-card" onClick={() => props.onPrompt(prompt)} type="button">
-                    <span className="prompt-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
                     <span>{prompt}</span>
-                    <ArrowUpRight size={16} aria-hidden="true" />
+                    <ChevronRight size={15} aria-hidden="true" />
                   </button>
                 ))}
               </div>
-            </div>
+            </section>
           )}
           {props.isSending && (
             <div className="msg is-assistant">
@@ -159,19 +156,22 @@ export function DeskView(props: {
         </div>
 
         <form className="composer" onSubmit={props.onSend} ref={formRef}>
-          <div className="composer-label">客户消息</div>
+          <label className="composer-label" htmlFor="desk-reply">客户消息</label>
           {hasConversation && (
-            <div className="prompt-chips">
+            <details className="composer-prompts">
+              <summary>常用问题</summary>
+              <div className="prompt-chips">
               {props.activeScenario.prompts.map((prompt) => (
                 <button key={prompt} className="prompt-chip" onClick={() => props.onPrompt(prompt)} title={prompt} type="button">
                   {prompt}
                 </button>
               ))}
-            </div>
+              </div>
+            </details>
           )}
           <div className="composer-box">
             <textarea
-              aria-label="客户消息"
+              id="desk-reply"
               onChange={(event) => props.onDraftChange(event.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="输入客户消息…"
