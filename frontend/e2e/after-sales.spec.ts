@@ -38,8 +38,8 @@ test("assigned staff apply with a reason and see the persisted refund after reop
   await page.route("**/api/support/tickets?*", route => route.fulfill({ json: {
     tickets: [ticket], staff_id: staffId
   } }));
-  await page.route("**/api/support/tickets/ticket-1", route => route.fulfill({ json: {
-    ...ticket, refund_supported: true, refund: requested ? refund : null
+  await page.route(url => new RegExp("^/api/support/tickets/ticket-1(?:/messages)?$").test(url.pathname), route => route.fulfill({ json: {
+    ...ticket, has_more: false, refund_supported: true, refund: requested ? refund : null
   } }));
   await page.route("**/api/support/tickets/ticket-1/refund", route => {
     expect(route.request().method()).toBe("POST");
@@ -74,11 +74,11 @@ test("customer sees the current local refund status in the ticket without staff 
     tickets: [{ ...ticket, assignee_id: undefined }]
   } }));
   let status = "failed";
-  await page.route("**/api/customer/tickets/ticket-1", route => {
+  await page.route(url => new RegExp("^/api/customer/tickets/ticket-1(?:/messages)?$").test(url.pathname), route => {
     expect(route.request().headers()["x-customer-key"]).toBe("customer-key");
     expect(route.request().headers()["x-api-key"]).toBeUndefined();
     return route.fulfill({ json: {
-      ...ticket, assignee_id: undefined,
+      ...ticket, has_more: false, assignee_id: undefined,
       refund: { ...refund, status, failure_reason: "仅供内部使用的错误", review_note: "仅供内部使用的复核记录" }
     } });
   });

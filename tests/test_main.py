@@ -40,7 +40,7 @@ class TestRouteRegistration(unittest.TestCase):
         self.assertIn("/api/v3/bots/chat/completions/save_faq", route_paths)
 
     def test_registered_routes_enforce_api_key(self):
-        with patch("main.api_keys", ["secret-key"]):
+        with patch("app.core.auth.api_keys", ["secret-key"]):
             client = TestClient(main.create_server().app)
 
             standard_denied = client.get("/api/products")
@@ -72,8 +72,8 @@ class TestRouteRegistration(unittest.TestCase):
             "model": "test", "stream": False,
             "messages": [{"role": "user", "content": "hello"}],
         }
-        with patch("main.api_keys", ["secret-key"]), \
-                patch("main.refund_approver_keys", []), patch("main.mock_mode", True):
+        with patch("app.core.auth.api_keys", ["secret-key"]), \
+                patch("app.core.auth.refund_approver_keys", []), patch("app.agents.support.mock_mode", True):
             with TestClient(main.create_server().app) as client:
                 for suffix in ("", "/"):
                     for headers in ({}, {"X-API-Key": "wrong"}):
@@ -89,8 +89,8 @@ class TestRouteRegistration(unittest.TestCase):
                 self.assertEqual(response.status_code, 405)
 
     def test_authenticated_legacy_chat_preserves_json_and_streaming(self):
-        with patch("main.api_keys", ["secret-key"]), \
-                patch("main.refund_approver_keys", []), patch("main.mock_mode", True):
+        with patch("app.core.auth.api_keys", ["secret-key"]), \
+                patch("app.core.auth.refund_approver_keys", []), patch("app.agents.support.mock_mode", True):
             with TestClient(main.create_server().app) as client:
                 for streaming in (False, True):
                     with self.subTest(stream=streaming):
@@ -114,9 +114,9 @@ class TestRouteRegistration(unittest.TestCase):
     def test_refund_actions_require_approver_key(self):
         service = MagicMock()
         service.approve_refund = AsyncMock(return_value={"status": "approved"})
-        with patch("main.api_keys", ["secret-key"]):
-            with patch("main.refund_approver_keys", ["approver-key"]):
-                with patch("main.get_business_service", return_value=service):
+        with patch("app.core.auth.api_keys", ["secret-key"]):
+            with patch("app.core.auth.refund_approver_keys", ["approver-key"]):
+                with patch("app.api.refunds.get_business_service", return_value=service):
                     client = TestClient(main.create_server().app)
                     body = {"account_id": "100000"}
 
@@ -148,8 +148,8 @@ class TestRouteRegistration(unittest.TestCase):
         self.assertNotIn("approver-key", service.approve_refund.call_args.args[2])
 
     def test_refund_actions_denied_without_configured_approver_keys(self):
-        with patch("main.api_keys", ["secret-key"]):
-            with patch("main.refund_approver_keys", []):
+        with patch("app.core.auth.api_keys", ["secret-key"]):
+            with patch("app.core.auth.refund_approver_keys", []):
                 client = TestClient(main.create_server().app)
                 response = client.post(
                     "/api/refunds/r1/execute",
@@ -160,8 +160,8 @@ class TestRouteRegistration(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_approver_only_configuration_protects_business_endpoints(self):
-        with patch("main.api_keys", []), \
-                patch("main.refund_approver_keys", ["approver-key"]):
+        with patch("app.core.auth.api_keys", []), \
+                patch("app.core.auth.refund_approver_keys", ["approver-key"]):
             with TestClient(main.create_server().app) as client:
                 for headers, expected in (
                     ({}, 401),
@@ -176,8 +176,8 @@ class TestRouteRegistration(unittest.TestCase):
                         self.assertEqual(result.status_code, expected)
 
     def test_scoped_endpoints_require_account_id(self):
-        with patch("main.api_keys", []):
-            with patch("main.refund_approver_keys", []):
+        with patch("app.core.auth.api_keys", []):
+            with patch("app.core.auth.refund_approver_keys", []):
                 client = TestClient(main.create_server().app)
 
                 responses = [
@@ -196,7 +196,7 @@ class TestRouteRegistration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "ready.sqlite3"
             with patch("config.conversation_db_path", str(db_path)):
-                with patch("main.api_keys", ["secret-key"]):
+                with patch("app.core.auth.api_keys", ["secret-key"]):
                     client = TestClient(main.create_server().app)
 
                     health = client.get("/health")
@@ -267,14 +267,14 @@ class TestChatKnowledgeUsage(unittest.IsolatedAsyncioTestCase):
             messages=[ArkMessage(role="user", content="安装方法是什么？")],
         )
 
-        with patch("main.mock_mode", False):
-            with patch("main.is_openai_compatible_provider", return_value=True):
+        with patch("app.agents.support.mock_mode", False):
+            with patch("app.agents.support.is_openai_compatible_provider", return_value=True):
                 with patch(
-                    "main.retrieval_knowledge",
+                    "app.agents.support.retrieval_knowledge",
                     return_value=("knowledge prompt", action_detail),
                 ):
                     with patch(
-                        "main.run_openai_compatible_chat",
+                        "app.agents.support.run_openai_compatible_chat",
                         fake_run_openai_compatible_chat,
                     ):
                         responses = [
@@ -312,15 +312,15 @@ class TestChatKnowledgeUsage(unittest.IsolatedAsyncioTestCase):
         )
         record_chat_turn = MagicMock()
 
-        with patch("main.mock_mode", False), \
-                patch("main.is_openai_compatible_provider", return_value=False), \
-                patch("main.ensure_conversation", return_value="conv_stream"), \
-                patch("main.register_support_functions", return_value=([], "system")), \
-                patch("main.get_products", return_value={}), \
-                patch("main.retrieval_knowledge", return_value=("", None)), \
-                patch("main.get_auth_header", return_value={}), \
-                patch("main.BaseChatLanguageModel", FakeLLM), \
-                patch("main.record_chat_turn", record_chat_turn):
+        with patch("app.agents.support.mock_mode", False), \
+                patch("app.agents.support.is_openai_compatible_provider", return_value=False), \
+                patch("app.agents.support.ensure_conversation", return_value="conv_stream"), \
+                patch("app.agents.support.register_support_functions", return_value=([], "system")), \
+                patch("app.agents.support.get_products", return_value={}), \
+                patch("app.agents.support.retrieval_knowledge", return_value=("", None)), \
+                patch("app.agents.support.get_auth_header", return_value={}), \
+                patch("app.agents.support.BaseChatLanguageModel", FakeLLM), \
+                patch("app.agents.support.record_chat_turn", record_chat_turn):
             stream = main.custom_support_chat.__wrapped__(request)
             await stream.__anext__()
             await stream.aclose()
@@ -349,14 +349,14 @@ class TestChatKnowledgeUsage(unittest.IsolatedAsyncioTestCase):
         )
         record_chat_turn = MagicMock()
 
-        with patch("main.mock_mode", False), \
-                patch("main.is_openai_compatible_provider", return_value=True), \
-                patch("main.ensure_conversation", return_value="conv_oa"), \
-                patch("main.get_products", return_value={}), \
-                patch("main.retrieval_knowledge", fake_retrieval), \
-                patch("main.stream_openai_compatible_chat", fake_stream), \
-                patch("main.run_openai_compatible_chat", AsyncMock(side_effect=AssertionError)), \
-                patch("main.record_chat_turn", record_chat_turn):
+        with patch("app.agents.support.mock_mode", False), \
+                patch("app.agents.support.is_openai_compatible_provider", return_value=True), \
+                patch("app.agents.support.ensure_conversation", return_value="conv_oa"), \
+                patch("app.agents.support.get_products", return_value={}), \
+                patch("app.agents.support.retrieval_knowledge", fake_retrieval), \
+                patch("app.agents.support.stream_openai_compatible_chat", fake_stream), \
+                patch("app.agents.support.run_openai_compatible_chat", AsyncMock(side_effect=AssertionError)), \
+                patch("app.agents.support.record_chat_turn", record_chat_turn):
             items = [item async for item in main.custom_support_chat.__wrapped__(request)]
 
         self.assertNotEqual(retrieval_threads, [loop_thread])
@@ -369,19 +369,19 @@ class TestChatKnowledgeUsage(unittest.IsolatedAsyncioTestCase):
 
 class TestBusinessAPI(unittest.IsolatedAsyncioTestCase):
     async def test_api_key_auth_allows_requests_when_disabled(self):
-        with patch("main.api_keys", []):
+        with patch("app.core.auth.api_keys", []):
             result = await main.require_api_key()
 
         self.assertIsNone(result)
 
     async def test_api_key_auth_accepts_x_api_key(self):
-        with patch("main.api_keys", ["secret-key"]):
+        with patch("app.core.auth.api_keys", ["secret-key"]):
             result = await main.require_api_key(x_api_key="secret-key")
 
         self.assertIsNone(result)
 
     async def test_api_key_auth_accepts_bearer_token(self):
-        with patch("main.api_keys", ["secret-key"]):
+        with patch("app.core.auth.api_keys", ["secret-key"]):
             result = await main.require_api_key(
                 authorization="Bearer secret-key",
             )
@@ -389,7 +389,7 @@ class TestBusinessAPI(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
 
     async def test_api_key_auth_rejects_invalid_key(self):
-        with patch("main.api_keys", ["secret-key"]):
+        with patch("app.core.auth.api_keys", ["secret-key"]):
             with self.assertRaises(HTTPException) as context:
                 await main.require_api_key(x_api_key="wrong-key")
 
@@ -406,7 +406,7 @@ class TestBusinessAPI(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "conversations.sqlite3"
             with patch("config.conversation_db_path", str(db_path)):
-                with patch("main.mock_mode", True):
+                with patch("app.agents.support.mock_mode", True):
                     result = await main.api_chat(
                         main.BusinessChatRequest(
                             message="please check my orders",
@@ -431,7 +431,7 @@ class TestBusinessAPI(unittest.IsolatedAsyncioTestCase):
                     "conv_account_a",
                     "account_a",
                 )
-                with patch("main.mock_mode", True):
+                with patch("app.agents.support.mock_mode", True):
                     with self.assertRaises(HTTPException) as context:
                         await main.api_chat(
                             main.BusinessChatRequest(

@@ -19,8 +19,8 @@ def http_client(monkeypatch):
     monkeypatch.setattr(config, "business_data_provider", "http")
     monkeypatch.setattr(config, "business_api_base_url", "https://business.invalid")
     monkeypatch.setattr(config, "business_api_key", "upstream-secret")
-    monkeypatch.setattr(main, "api_keys", ["business-key"])
-    monkeypatch.setattr(main, "refund_approver_keys", ["approver-key"])
+    monkeypatch.setattr("app.core.auth.api_keys", ["business-key"])
+    monkeypatch.setattr("app.core.auth.refund_approver_keys", ["approver-key"])
     reset_business_service()
     with TestClient(main.create_server().app, raise_server_exceptions=False) as client:
         yield client

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config as AlembicConfig
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTOR_COLUMNS = {"approved_by", "rejected_by", "executed_by"}
@@ -41,6 +41,66 @@ class TestMigrations(unittest.TestCase):
         self.assertTrue(ACTOR_COLUMNS <= head_columns)
         self.assertFalse(ACTOR_COLUMNS & downgraded_columns)
         self.assertTrue(ACTOR_COLUMNS <= reupgraded_columns)
+
+    def test_both_previous_branch_heads_upgrade_to_the_shared_head(self):
+        for head in ("0009_after_sales_workflow", "0011_agent_operations"):
+            with self.subTest(head=head), tempfile.TemporaryDirectory() as tmp:
+                path = str(Path(tmp) / "merge.sqlite3")
+                cfg = AlembicConfig()
+                cfg.set_main_option("script_location", str(ROOT / "alembic"))
+                with patch("config.database_url", ""), patch("config.conversation_db_path", path):
+                    command.upgrade(cfg, head)
+                    engine = create_engine(f"sqlite:///{Path(path).as_posix()}")
+                    try:
+                        with engine.begin() as conn:
+                            conn.execute(text("INSERT INTO conversations VALUES ('kept','a','title',1,1)"))
+                        command.upgrade(cfg, "head")
+                        with engine.connect() as conn:
+                            self.assertEqual(conn.scalar(text("SELECT version_num FROM alembic_version")),
+                                             "0012_unify_support_workflows")
+                            self.assertEqual(conn.scalar(text("SELECT title FROM conversations WHERE id='kept'")),
+                                             "title")
+                            self.assertTrue({"managed_staff", "ticket_reply_jobs", "ticket_events", "ticket_ratings"}
+                                            <= set(inspect(conn).get_table_names()))
+                            self.assertIn("refund_id", {c["name"] for c in inspect(conn).get_columns("support_tickets")})
+                    finally:
+                        engine.dispose()
+
+    def test_server_migration_preserves_event_logging(self):
+        import database
+        from observability import logger
+
+        with tempfile.TemporaryDirectory() as tmp, patch("config.database_url", ""), patch(
+            "config.conversation_db_path", str(Path(tmp) / "startup.sqlite3")
+        ), patch.object(logger, "disabled", False):
+            database.migrate_database()
+            self.assertFalse(logger.disabled)
+
+    def test_unanswered_legacy_tickets_go_to_staff(self):
+        cfg = AlembicConfig()
+        cfg.set_main_option("script_location", str(ROOT / "alembic"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "upgrade.sqlite3")
+            with patch("config.database_url", ""), patch("config.conversation_db_path", path):
+                command.upgrade(cfg, "head")
+                command.downgrade(cfg, "0007_support_tickets")
+                engine = create_engine(f"sqlite:///{path}")
+                try:
+                    with engine.begin() as conn:
+                        for tid in ("answered", "unanswered"):
+                            conn.execute(text("INSERT INTO conversations VALUES (:id,'a','title',1,1)"), {"id": tid})
+                            conn.execute(text("INSERT INTO support_tickets (conversation_id,status) VALUES (:id,'open')"),
+                                         {"id": tid})
+                            conn.execute(text("INSERT INTO messages VALUES (NULL,:id,'user','hello','{}',1)"), {"id": tid})
+                        conn.execute(text("INSERT INTO messages VALUES (NULL,'answered','assistant','ok','{}',2)"))
+                    command.upgrade(cfg, "head")
+                    with engine.connect() as conn:
+                        rows = conn.execute(text("SELECT conversation_id,status FROM support_tickets")).all()
+                        self.assertEqual(dict(rows), {"answered": "open", "unanswered": "waiting"})
+                        self.assertEqual(conn.scalar(text("SELECT count(*) FROM messages")), 3)
+                        self.assertEqual(conn.scalar(text("SELECT count(*) FROM ticket_reply_jobs")), 0)
+                finally:
+                    engine.dispose()
 
     def _tables(self, db_path: str) -> list[str]:
         engine = create_engine(f"sqlite:///{Path(db_path).as_posix()}")

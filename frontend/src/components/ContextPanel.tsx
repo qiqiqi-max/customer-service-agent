@@ -9,6 +9,7 @@ import type {
   ScenarioPreset
 } from "../types";
 import { ResultList, TraceList } from "./results";
+import { ConversationList } from "./ConversationList";
 
 type ContextTab = "overview" | "trace" | "results";
 
@@ -63,6 +64,13 @@ export function ContextPanel(props: {
         <div className="context-body" role="tabpanel">
           {tab === "overview" && (
             <>
+              <section className="context-conversations">
+                <h3 className="section-label">最近会话</h3>
+                <ConversationList items={props.conversations} activeId={props.conversationId} onOpen={(id) => {
+                  props.onOpenConversation(id);
+                  props.onClose();
+                }} />
+              </section>
               <section>
                 <h3 className="section-label">本轮概况</h3>
                 <dl className="kv">
@@ -82,26 +90,7 @@ export function ContextPanel(props: {
                 <h3 className="section-label">最近诉求</h3>
                 {latestUser ? <p className="quote">{latestUser.content}</p> : <p className="empty">接待开始后显示客户诉求</p>}
               </section>
-              <section>
-                <h3 className="section-label">最近会话</h3>
-                {props.conversations.length ? (
-                  <div className="recent-list">
-                    {props.conversations.slice(0, 6).map((item) => (
-                      <button
-                        key={item.id}
-                        className={item.id === props.conversationId ? "recent-item is-current" : "recent-item"}
-                        onClick={() => props.onOpenConversation(item.id)}
-                        type="button"
-                      >
-                        <strong>{item.title || "未命名会话"}</strong>
-                        <span>{item.last_message || "暂无消息"}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="empty">暂无历史会话。</p>
-                )}
-              </section>
+
             </>
           )}
           {tab === "trace" && <TraceList records={props.executionRecords} />}

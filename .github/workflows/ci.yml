@@ -21,6 +21,8 @@ jobs:
         run: uv sync --frozen
       - name: Run tests
         run: uv run pytest -q
+      - name: Check retrieval, tool selection and refund handoff
+        run: uv run python -m evaluations.run
 
   mysql:
     runs-on: ubuntu-latest

@@ -142,7 +142,7 @@ def test_mysql_concurrent_staff_claims_have_one_winner(mysql, monkeypatch):
 
 
 def test_mysql_two_tickets_link_one_active_refund(mysql, monkeypatch):
-    from ticket_store import create_ticket as persist_ticket
+    from app.repositories.tickets import create_ticket as persist_ticket
 
     engine, _ = mysql
     configure_ticket_access(monkeypatch)
@@ -183,3 +183,9 @@ def test_mysql_production_factory_serves_current_schema_with_scoped_access(mysql
         assert client.get("/api/admin/staff").status_code == 401
         assert client.get("/api/admin/staff", headers={"X-API-Key": "isolated-delivery-test-key"}).status_code == 200
         assert client.get("/api/customer/tickets", headers={"X-Customer-Key": "isolated-delivery-customer-key"}).status_code == 200
+
+
+def test_mysql_concurrent_reply_claims_and_lease_recovery(mysql, monkeypatch):
+    from tests.test_reply_jobs import check_race
+
+    check_race(monkeypatch)

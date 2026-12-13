@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import config
 import main
+from app.agents import support
 import next_question
 import quality_inspection
 import summary
@@ -40,9 +41,9 @@ def model_client(monkeypatch):
     monkeypatch.setattr(config, "deepseek_model", "server-model")
     monkeypatch.setattr(config, "deepseek_base_url", "https://server-model.invalid/v1")
     monkeypatch.setattr(config, "knowledge_provider", "mysql")
-    monkeypatch.setattr(main, "api_keys", ["business-secret"])
-    monkeypatch.setattr(main, "refund_approver_keys", [])
-    for module in (main, summary, quality_inspection, next_question):
+    monkeypatch.setattr("app.core.auth.api_keys", ["business-secret"])
+    monkeypatch.setattr("app.core.auth.refund_approver_keys", [])
+    for module in (support, summary, quality_inspection, next_question):
         monkeypatch.setattr(module, "mock_mode", False)
     with TestClient(main.create_server().app, raise_server_exceptions=False) as client:
         yield client
@@ -102,7 +103,7 @@ def test_saved_model_settings_are_used_for_real_features(model_client, path, bod
 
 
 def test_page_credentials_override_demo_mode(model_client, monkeypatch):
-    monkeypatch.setattr(main, "mock_mode", True)
+    monkeypatch.setattr("app.agents.support.mock_mode", True)
     with patch("urllib.request.urlopen", return_value=completion(content="Real provider reply")):
         response = model_client.post("/api/chat", json={"message": "hello"}, headers=model_headers())
     assert response.status_code == 200

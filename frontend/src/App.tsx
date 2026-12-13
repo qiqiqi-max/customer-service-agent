@@ -1,4 +1,4 @@
-import { ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings, Undo2, UsersRound } from "lucide-react";
+import { ChartColumn, ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings, Undo2, UsersRound } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import type { PendingFaq } from "./api/afterSales";
@@ -20,6 +20,7 @@ import type {
 import { AdminManagementView } from "./views/AdminManagementView";
 import { AfterSalesView } from "./views/AfterSalesView";
 import { DeskView } from "./views/DeskView";
+import { OperationsView } from "./views/OperationsView";
 import { HistoryView } from "./views/HistoryView";
 import { ProductsView } from "./views/ProductsView";
 import { QualityView } from "./views/QualityView";
@@ -34,6 +35,7 @@ const viewItems = [
   { id: "products", label: "商品货架", title: "商品货架", subtitle: "管理推荐商品与服务能力", icon: PackageCheck },
   { id: "quality", label: "质检复盘", title: "质检复盘", subtitle: "会话质检与知识沉淀", icon: ClipboardCheck },
   { id: "management", label: "员工与业务管理", title: "员工与业务管理", subtitle: "成员权限与商品、订单、物流数据", icon: UsersRound },
+  { id: "operations", label: "运营看板", title: "运营看板", subtitle: "服务质量与模型用量", icon: ChartColumn },
   { id: "settings", label: "接入配置", title: "接入配置", subtitle: "服务与访问权限", icon: Settings }
 ] as const;
 
@@ -657,6 +659,8 @@ export function App() {
           )}
 
           {activeView === "management" && <AdminManagementView onProductsImported={() => void loadProducts(true)} />}
+          {activeView === "operations" && <OperationsView key={accountId} accountId={accountId} />}
+
           {activeView === "settings" && <SettingsView onCredentialsChange={handleCredentialsChange} onModelChange={showNotice} />}
         </div>
       </main>

@@ -52,7 +52,9 @@ def test_production_readiness_and_cors_do_not_expose_private_configuration(produ
     def unavailable(*args, **kwargs):
         raise RuntimeError("private database details")
 
-    monkeypatch.setattr(main, "check_database", unavailable)
+    from app.api import health
+
+    monkeypatch.setattr(health, "check_database", unavailable)
     with TestClient(main.create_server().app) as client:
         ready = client.get("/ready")
         assert ready.status_code == 503

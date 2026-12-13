@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import type { SupportTicket, TicketPreview, TicketStatus } from "../api/tickets";
+import { useLayoutEffect, useRef } from "react";
+import type { TicketWindow, TicketPreview, TicketStatus } from "../api/tickets";
 import { TICKET_PAGE_SIZE } from "../lib/useTicketFeed";
 
 const statuses: Record<TicketStatus, string> = {
@@ -47,14 +47,23 @@ export function TicketList({ tickets, selectedId, onSelect, page, onPage }: {
 
 const senders = { customer: "客户", agent: "智能客服", staff: "人工客服" };
 
-export function TicketThread({ ticket }: { ticket: SupportTicket }) {
+export function TicketThread({ ticket, older }: { ticket: TicketWindow; older: () => void }) {
   const log = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [ticket.id, ticket.messages.length]);
+  const anchor = useRef<{ id: string; first: number; height: number } | null>(null);
+  const first = ticket.messages[0]?.id;
+  const last = ticket.messages.at(-1)?.id;
+  useLayoutEffect(() => {
+    const box = log.current;
+    if (!box) return;
+    const old = anchor.current;
+    if (old?.id === ticket.id && old.first > first) box.scrollTop += box.scrollHeight - old.height;
+    else box.scrollTop = box.scrollHeight;
+    anchor.current = { id: ticket.id, first, height: box.scrollHeight };
+  }, [ticket.id, first, last]);
 
   return (
     <div className="ticket-thread" role="log" aria-label="对话消息" ref={log}>
+      {ticket.has_more && <button className="btn sm" type="button" onClick={older}>加载更早消息</button>}
       {ticket.messages.map(message => (
         <article className={`ticket-message is-${message.source}`} key={message.id}>
           <div className="ticket-message-meta">

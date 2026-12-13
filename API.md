@@ -503,6 +503,30 @@ The customer portal at `/customer` uses `X-Customer-Key` from `CUSTOMER_ACCESS_J
 
 Lists support `offset` and `limit`. Ticket detail includes `id`, `status`, `order_id` and `messages`. The possible statuses are `open`, `waiting`, `assigned` and `closed`. The final three states prevent the AI from adding a reply. Late AI results are discarded if a staff member takes over, a handoff is requested, or a newer customer message arrives. Closed tickets remain available to read and reject new messages.
 
+For open tickets, a successful message submission persists the customer message and its reply job in one transaction. The response does not guarantee that generation has finished. Fetch the ticket again to see the reply or a transition to `waiting` with `handoff_reason` set to `agent_unavailable`. A newer customer message supersedes unfinished replies. Messages sent while waiting or assigned remain available to staff without starting an AI job.
+
+Jobs survive service restarts. A job may invoke the model more than once, but at most one AI reply is stored per triggering message. Repeating a POST creates a separate customer message. Queue internals and provider errors are not exposed to clients.
+
+### Ticket synchronization
+
+Both `/api/customer/tickets` and `/api/support/tickets` accept the following authenticated GET suffixes using the same keys and account scope as their lists.
+
+- `/events` returns an SSE stream. Send the last processed numeric cursor in `Last-Event-ID` to replay missed `ticket` frames. Each has an ID and a JSON object containing only `ticket_id`. On `ready`, synchronize the current list and selected thread. Heartbeats are comments. Reconnect with the latest cursor after interruption.
+- `/{id}/messages` returns ticket details with a message window in chronological order and `has_more` in the requested direction. Use `limit` (default 30, maximum 100) and optionally either `before_id` (older) or `after_id` (newer). Without a cursor this returns the latest window. Existing full-detail GETs remain available.
+
+### Customer preferences and ratings
+
+Use the customer credential (`X-Customer-Key`) for these endpoints.
+
+- `GET /api/customer/preferences` reads the active style. `POST /api/customer/preferences` accepts `{"style":"brief"}` or `{"style":"detailed"}`; send `{"style":null}` to clear. The opt-in preference expires after 30 days (`expires_at`, Unix time). Free-form text is not accepted.
+- `POST /api/customer/tickets/{id}/rating` accepts `{"score":5}` (integer 1–5). One editable rating per closed ticket. An open ticket returns 409; a ticket outside the customer scope returns 404.
+
+### Staff operations
+
+`GET /api/operations?account_id=100000&days=7` requires staff access to the account. The window uses Shanghai calendar days (1–30, default 7). Ticket and rating statistics use tickets created in that window; the current waiting backlog is not restricted to it. The dashboard includes recent runs (up to 30), success rate, P95 latency and usage.
+
+Set `MODEL_PRICING_JSON` by provider/model, e.g. `{"deepseek/demo":{"input":2,"output":6}}` (illustrative CNY per million tokens, not a quoted rate). Estimated cost requires usage and prices for every model round. Missing cost is not zero.
+
 ### Save FAQ
 
 ```http

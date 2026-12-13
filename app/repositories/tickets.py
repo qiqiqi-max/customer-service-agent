@@ -6,9 +6,10 @@ from uuid import uuid4
 
 from sqlalchemy import case, false, insert, or_, select, update
 
-from conversation_store import append_agent_response, append_message
-from database import account_id_matches, conversations, get_engine, init_db, managed_staff, messages, support_tickets
-from database import write_transaction as _write_transaction
+from conversation_store import append_message
+from database import account_id_matches, conversations, get_engine, init_db, managed_staff, messages, support_tickets, ticket_ratings
+from app.services.ticket_events import publish
+from app.repositories.reply_jobs import cancel, enqueue, write_transaction
 
 
 class TicketNotFound(Exception):
@@ -41,6 +42,23 @@ def get_ticket(ticket_id: str, accounts: frozenset[str]) -> dict:
         return {**ticket, "messages": [_public_message(row) for row in rows]}
 
 
+def message_page(ticket_id, accounts, before_id, after_id, limit):
+    init_db()
+    query = _messages(ticket_id)
+    if before_id is not None:
+        query = query.where(messages.c.id < before_id)
+    if after_id is not None:
+        query = query.where(messages.c.id > after_id)
+    order = messages.c.id.asc() if after_id is not None else messages.c.id.desc()
+    with get_engine().connect() as conn:
+        ticket = _get_ticket(conn, ticket_id, accounts)
+        rows = conn.execute(query.order_by(order).limit(limit + 1)).mappings().all()
+    page = [_public_message(row) for row in rows[:limit]]
+    if after_id is None:
+        page.reverse()
+    return {**ticket, "messages": page, "has_more": len(rows) > limit}
+
+
 def create_ticket(account_id: str, content: str, order_id: str | None) -> tuple[str, int]:
     ticket_id = f"conv_{uuid4().hex}"
     now = int(time.time())
@@ -52,21 +70,26 @@ def create_ticket(account_id: str, content: str, order_id: str | None) -> tuple[
         ))
         conn.execute(insert(support_tickets).values(conversation_id=ticket_id, status="open", order_id=order_id))
         message_id = append_message(conn, ticket_id, "user", content, {"source": "customer"})
+        enqueue(conn, ticket_id, message_id)
+        publish(conn, ticket_id)
     return ticket_id, message_id
 
 
 def add_customer_message(ticket_id: str, account_id: str, content: str) -> int | None:
-    with _write_transaction() as conn:
+    with write_transaction() as conn:
         ticket = _get_ticket(conn, ticket_id, frozenset({account_id}), lock=True)
         if ticket["status"] == "closed":
             raise TicketConflict("工单已结单，请新建会话。")
         message_id = append_message(conn, ticket_id, "user", content, {"source": "customer"})
+        if ticket["status"] == "open":
+            cancel(conn, ticket_id)
+            enqueue(conn, ticket_id, message_id)
         _touch(conn, ticket_id)
         return message_id if ticket["status"] == "open" else None
 
 
 def add_staff_message(ticket_id: str, accounts: frozenset[str], staff_id: str, content: str) -> None:
-    with _write_transaction() as conn:
+    with write_transaction() as conn:
         accounts = _current_staff_scope(conn, accounts, staff_id)
         ticket = _get_ticket(conn, ticket_id, accounts, lock=True)
         _require_assignee(ticket, staff_id)
@@ -75,7 +98,7 @@ def add_staff_message(ticket_id: str, accounts: frozenset[str], staff_id: str, c
 
 
 def request_handoff(ticket_id: str, account_id: str) -> None:
-    with _write_transaction() as conn:
+    with write_transaction() as conn:
         ticket = _get_ticket(conn, ticket_id, frozenset({account_id}), lock=True)
         if ticket["status"] == "closed":
             raise TicketConflict("工单已结单。")
@@ -84,7 +107,7 @@ def request_handoff(ticket_id: str, account_id: str) -> None:
 
 
 def claim_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> None:
-    with _write_transaction() as conn:
+    with write_transaction() as conn:
         accounts = _current_staff_scope(conn, accounts, staff_id)
         ticket = _get_ticket(conn, ticket_id, accounts, lock=True)
         if ticket["status"] == "assigned" and ticket["assignee_id"] == staff_id:
@@ -95,7 +118,7 @@ def claim_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> Non
 
 
 def close_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> None:
-    with _write_transaction() as conn:
+    with write_transaction() as conn:
         accounts = _current_staff_scope(conn, accounts, staff_id)
         ticket = _get_ticket(conn, ticket_id, accounts, lock=True)
         if ticket["status"] == "closed" and ticket["closed_by"] == staff_id:
@@ -104,37 +127,31 @@ def close_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> Non
         _update_ticket(conn, ticket_id, status="closed", closed_by=staff_id, closed_at=int(time.time()))
 
 
-def agent_history(ticket_id: str, account_id: str, message_id: int) -> tuple[list[dict], str | None] | None:
-    with get_engine().connect() as conn:
-        ticket = _get_ticket(conn, ticket_id, frozenset({account_id}))
-        if ticket["status"] != "open":
-            return None
-        rows = conn.execute(_messages(ticket_id).order_by(messages.c.id.desc()).limit(20)).mappings().all()
-        if rows and rows[0]["id"] == message_id:
-            history = [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
-            return history, ticket["order_id"]
-    return None
-
-
-def finish_agent_reply(ticket_id: str, account_id: str, message_id: int, response) -> None:
-    with _write_transaction() as conn:
-        ticket = _get_ticket(conn, ticket_id, frozenset({account_id}), lock=True)
-        if ticket["status"] != "open":
-            return
-        last_id = conn.scalar(select(messages.c.id).where(
-            messages.c.conversation_id == ticket_id
-        ).order_by(messages.c.id.desc()).limit(1))
-        if last_id != message_id:
-            return
-        if response is not None and append_agent_response(conn, ticket_id, response, "agent").strip():
-            _touch(conn, ticket_id)
+def rate_ticket(ticket_id, account, score):
+    with write_transaction() as conn:
+        ticket = _get_ticket(conn, ticket_id, frozenset({account}), lock=True)
+        if ticket["status"] != "closed":
+            raise TicketConflict("结单后可评价服务。")
+        rating = conn.scalar(select(ticket_ratings.c.score).where(
+            ticket_ratings.c.conversation_id == ticket_id,
+        ).with_for_update())
+        if rating is None:
+            conn.execute(ticket_ratings.insert().values(conversation_id=ticket_id, score=score))
         else:
-            _update_ticket(conn, ticket_id, status="waiting", handoff_reason="agent_unavailable")
+            conn.execute(update(ticket_ratings).where(ticket_ratings.c.conversation_id == ticket_id).values(score=score))
+        publish(conn, ticket_id)
+    return {"rating": score}
 
 
-def _tickets(accounts: frozenset[str]):
+def _tickets(accounts: frozenset[str], *, include_rating: bool = True):
+    # A nonlocking rating subquery can open a repeatable-read snapshot before
+    # a later order lock. Keep mutation queries free of that subquery.
+    rating = [select(ticket_ratings.c.score).where(
+        ticket_ratings.c.conversation_id == support_tickets.c.conversation_id
+    ).scalar_subquery().label("rating")] if include_rating else []
     return select(
         support_tickets.c.conversation_id.label("id"),
+        *rating,
         support_tickets.c.status, support_tickets.c.order_id, support_tickets.c.assignee_id,
         support_tickets.c.assigned_at, support_tickets.c.handoff_reason,
         support_tickets.c.closed_by, support_tickets.c.closed_at,
@@ -145,7 +162,7 @@ def _tickets(accounts: frozenset[str]):
 
 
 def _get_ticket(conn, ticket_id: str, accounts: frozenset[str], *, lock: bool = False) -> dict:
-    query = _tickets(accounts).where(support_tickets.c.conversation_id == ticket_id)
+    query = _tickets(accounts, include_rating=not lock).where(support_tickets.c.conversation_id == ticket_id)
     if lock:
         query = query.with_for_update()
     ticket = conn.execute(query).mappings().first()
@@ -192,8 +209,10 @@ def _current_staff_scope(
 
 def _touch(conn, ticket_id: str) -> None:
     conn.execute(update(conversations).where(conversations.c.id == ticket_id).values(updated_at=int(time.time())))
+    publish(conn, ticket_id)
 
 
 def _update_ticket(conn, ticket_id: str, **values) -> None:
+    cancel(conn, ticket_id)
     conn.execute(update(support_tickets).where(support_tickets.c.conversation_id == ticket_id).values(**values))
     _touch(conn, ticket_id)

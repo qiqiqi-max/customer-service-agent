@@ -9,9 +9,31 @@
 
 默认分支 `main` 提供客户门户和员工工作台，支持员工权限管理、商品／订单／物流数据导入，以及工单认领、回复与结单。退款由人工审批后执行，客户可在原会话查看进度。项目使用 FastAPI、React 与 MySQL，提供 [Docker Compose 部署手册](docs/production_delivery.md)。
 
+## 工单回复可靠性（V1.1）
+
+启用客户工单后，服务启动时会自动运行后台执行器。客户消息和回复任务一起提交到 MySQL 或本地 SQLite，无需另启进程。每个进程最多同时处理 4 个任务，新消息会唤醒执行器，空闲时每秒检查一次。
+
+单次生成限时 45 秒。超时、限流或上游临时故障会在 2 秒、5 秒后重试，最多尝试 3 次。无有效回复、配置错误或重试耗尽会转人工。任务租约为 90 秒，停机时最多等待 10 秒，未完成任务由后续进程在租约到期后接手。多次尝试可能产生多次模型调用，同一条客户消息最多保存一条机器人回复。
+
+升级前请停止旧实例并备份数据库。正常启动会执行迁移。历史未回复且没有任务的开放工单会进入人工待办。详见[工单任务排查和回滚](docs/ticket-reply-operations.md)。
+
+## 实时工单（V1.2）
+
+客户页和客服待办通过带鉴权请求头的 SSE 接收变更提醒，首次打开显示最近 30 条消息，可加载更早记录。可见页面按消息 ID 补齐变更，断线期间每 2.5 秒检查更新，连接恢复后停止轮询。页面隐藏时关闭订阅，重新可见时重新同步。
+
+反向代理需关闭事件流缓冲，读取超时应大于 35 秒。服务端每 15 秒发送心跳。迁移 0009 新增 ticket_events，记录随工单级联删除。从当前版本退回旧版会删除部分数据，请先查看[分版本回滚说明](docs/ticket-reply-operations.md)。
+
+## Agent 评测、记忆与运营看板
+
+- 在项目根目录运行 `uv run python -m evaluations.run`。默认用隔离数据和模拟模型，覆盖 17 条检索与 6 个 Agent 场景。结果用于回归比较，不代表线上模型质量。
+- FAQ 结合 BM25、领域概念余弦相似度和倒数排名融合（RRF），按产品型号过滤，不依赖外部向量服务。
+- 回复使用最近 20 条消息及早期对话的有限词表摘要。客户可主动选择简短或详细风格，30 天后失效，可随时清除；失效不等同于立即物理删除。
+- 客户可为已结工单评分。员工看板展示时延、成功率、待处理量和评分。费用只在各轮用量与价格均完整时估算，缺失不代表免费。接口与价格配置见 [API.md](API.md)。
+
 ## 界面预览
 
-以下两张截图来自 [`feat/customer-support-tickets` 界面预览分支](https://github.com/qiqiqi-max/customer-service-agent/tree/feat/customer-support-tickets)，使用模拟数据。预览中的新版布局和运营看板未合入默认分支。
+
+以下两张截图展示当前工作台，使用模拟数据。
 
 ### 桌面端 · 客户接待
 
@@ -64,7 +86,17 @@
 ```text
 customer-service-agent/
 ├── frontend/                 # React + Vite 工作台
-├── main.py                   # FastAPI 入口与路由注册
+├── main.py                   # FastAPI 启动和应用组装
+├── app/
+│   ├── api/                  # 工单、会话、模型、质检、退款等 HTTP 路由
+│   ├── agents/               # 客服 Agent 与工单编排
+│   ├── core/                 # 请求鉴权与权限范围
+│   ├── knowledge/            # 检索与排序
+│   ├── providers/            # 模型响应适配
+│   ├── repositories/         # 工单和回复任务读写
+│   ├── schemas/              # HTTP 请求与响应模型
+│   ├── services/             # 跨接口服务和 SSE 事件
+│   └── workers/              # 后台回复调度
 ├── llm_provider.py           # 大模型适配层
 ├── business_services.py      # 业务数据服务，支持 MySQL/HTTP/兼容模式
 ├── agent_tools.py            # Agent 可调用的订单、物流、退款工具
@@ -90,7 +122,7 @@ STAFF_ACCESS_JSON=[{"id":"agent-1","api_key":"replace-with-random-staff-key","ac
 CUSTOMER_ACCESS_JSON=[{"account_id":"100000","api_key":"replace-with-random-customer-key"}]
 ```
 
-启动工作台时运行 `alembic upgrade head`。客服在「接入配置」填写个人密钥。正式环境使用服务端模型配置和实际业务数据，工单状态和消息保存在同一个数据库。
+启动工作台时运行 `alembic upgrade head`，当前工单迁移版本为 `0012_unify_support_workflows`。客服在「接入配置」填写个人密钥。正式环境使用服务端模型配置和实际业务数据，工单状态和消息保存在同一个数据库。
 
 ### 员工与业务管理
 
@@ -270,7 +302,7 @@ Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `
 - 后端和中文 FAQ 检索回归运行 `uv run pytest -q`。
 - 浏览器测试在 `frontend/` 下运行 `npm ci`、`npx playwright install --only-shell chromium` 和 `npm run test:e2e`。
 - MySQL 集成测试将 `TEST_MYSQL_URL` 指向空的专用 MySQL 8.0 数据库 `csa_test`，再运行 `uv run pytest -q tests/test_mysql_integration.py`。测试会在该库执行迁移、并发退款和回滚。
-- 客户与客服的浏览器联调使用独立的 MySQL 测试库。构建前端后，将 `TEST_TICKET_MYSQL_URL` 指向专用 `csa_ticket_test` 库，将 `TICKET_E2E_BASE_URL` 设为 `http://127.0.0.1:4187`，在 `frontend/` 运行 `npm run test:e2e -- e2e/support-tickets.spec.ts`。测试会启动后端，写入测试工单，并验证客服接管、回复、结单和刷新后恢复。
+- 客户与客服的浏览器联调使用独立的 MySQL 测试库。构建前端后，将 `TEST_TICKET_MYSQL_URL` 指向专用 `csa_ticket_test` 库，将 `TICKET_E2E_BASE_URL` 设为 `http://127.0.0.1:4187`（端口被占用或保留时可换用其他空闲端口），在 `frontend/` 运行 `npm run test:e2e -- e2e/support-tickets.spec.ts`。测试会启动后端，写入测试工单，并验证客服接管、回复、结单和刷新后恢复。
 
 ## 验证状态
 
@@ -282,7 +314,7 @@ Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `
 - 多轮会话质检会拒绝未形成完整客户提问和客服回复的会话。
 - 后端健康检查接口可用，`/ready` 会对数据库执行一次真实查询。
 - 商品列表和会话列表接口可用。
-- MySQL 迁移已到 `0009_after_sales_workflow`，空库可以从头执行 `alembic upgrade head`。
+- MySQL 迁移已到 `0012_unify_support_workflows`，空库可以从头执行 `alembic upgrade head`。
 - MySQL 启动数据脚本支持非破坏式补齐和手动重置。
 
 需要注意：真实 AI 对话依赖有效的模型 API Key、模型名和知识库配置。使用占位环境变量时，`/api/chat` 可能返回模型配置错误，这是预期的配置问题，不是前端或数据库启动问题。

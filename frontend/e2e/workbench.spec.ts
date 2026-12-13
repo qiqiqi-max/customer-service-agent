@@ -152,3 +152,58 @@ test("an outstanding refund lookup does not block replying in the reopened conve
     releaseDetails();
   }
 });
+
+for (const width of [1440, 390]) {
+  test(`workbench layout and keyboard affordances at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/api/operations?*", route => route.fulfill({ json: {
+      trend: [{ date: "2026-12-13", count: 4 }, { date: "2026-12-14", count: 8 }],
+      tickets: { total: 12, closed: 8, handoffs: 4, waiting: 1, ratings: 6, average: 4.7 },
+      metrics: { runs: 12, success: 11, streamed: 6, p95_ms: 901, first_token_p95_ms: 250,
+        tokens: null, priced: 0, metered: 0, cost_cny: null },
+      recent: [{ id: 1, conversation_id: "example", created_at: 1797110400, provider: "mock",
+        model: "Demo", duration_ms: 645, first_token_ms: 130, status: "ok", stages: [
+          { name: "retrieval", duration_ms: 53, hits: 3 }, { name: "mock", duration_ms: 121 }
+        ], input_tokens: null, output_tokens: null, cost_cny: null }]
+    } }));
+    await page.goto("/");
+    const navigation = page.getByRole("navigation");
+    const active = navigation.locator('[aria-current="page"]');
+    await expect(active).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(active).toBeFocused();
+    await expect(active).toHaveCSS("outline-style", "solid");
+    const headline = page.locator(".draft-sheet h2");
+    await expect(headline).toBeVisible();
+    await expect(page.locator(".composer textarea")).toBeInViewport();
+    const fits = () => page.evaluate(() =>
+      document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+    expect(await fits()).toBe(true);
+    if (width === 390) {
+      expect((await active.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect((await page.locator(".composer button[type=submit]").boundingBox())!.height)
+        .toBeGreaterThanOrEqual(44);
+    }
+    if (width === 390) {
+      await page.locator(".page-actions button[aria-pressed]").click();
+      await expect(page.locator(".context")).toBeVisible();
+    } else {
+      await expect(page.locator(".conversation-rail")).toBeVisible();
+    }
+    await page.getByRole("button", { name: "退款记录", exact: true }).click();
+    await expect(page.locator(".msg.is-assistant")).toBeVisible();
+    if (width === 390) await expect(page.locator(".context")).not.toBeVisible();
+    await expect(page.locator(".toast")).not.toBeVisible();
+    await page.screenshot({ path: info.outputPath("mail-workbench.png") });
+    await navigation.getByRole("button", { name: "运营看板", exact: true }).click();
+    await expect(page.locator(".ops-cards")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("mail-operations.png") });
+    await page.locator(".run-row summary").scrollIntoViewIfNeeded();
+    await expect(page.locator(".run-row summary")).toBeInViewport();
+    await page.locator(".run-row summary").click();
+    await expect(page.locator(".run-row")).toHaveAttribute("open", "");
+    expect(await fits()).toBe(true);
+    await page.screenshot({ path: info.outputPath("operations-trace.png") });
+  });
+}

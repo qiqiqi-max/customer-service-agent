@@ -17,7 +17,7 @@ from database import get_engine, init_db, orders, refund_requests, tracking_even
 
 @pytest.fixture
 def sdk_orders(monkeypatch):
-    monkeypatch.setattr(main, 'mock_mode', False)
+    monkeypatch.setattr('app.agents.support.mock_mode', False)
     monkeypatch.setattr(config, 'mock_mode', False)
     monkeypatch.setattr(config, 'llm_provider', 'volcengine')
     monkeypatch.setattr(config, 'knowledge_provider', 'mysql')

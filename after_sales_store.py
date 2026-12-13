@@ -8,13 +8,13 @@ from data.refunds import (
     ACTIVE_STATUSES, RefundStatus, _get_request, _now, create_refund_request_in_transaction, safe_failure_reason,
 )
 from database import account_id_matches, conversations, get_engine, init_db, refund_requests, support_tickets
-from ticket_store import (
+from app.repositories.tickets import (
     TicketConflict,
     TicketNotFound,
     _current_staff_scope,
     _get_ticket,
     _require_assignee,
-    _write_transaction,
+    write_transaction as _write_transaction,
 )
 
 

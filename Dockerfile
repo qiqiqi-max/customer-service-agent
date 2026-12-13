@@ -27,6 +27,7 @@ RUN groupadd --gid 10001 app \
 COPY --from=python-deps /app/.venv ./.venv
 COPY *.py alembic.ini ./
 COPY alembic ./alembic
+COPY app ./app
 COPY data ./data
 COPY tools ./tools
 COPY --from=frontend /frontend/dist ./frontend/dist

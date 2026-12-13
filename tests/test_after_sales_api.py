@@ -13,7 +13,7 @@ from business_import import BusinessImport, import_business_data
 from data.orders import OrderStatus
 from database import get_engine, orders, refund_requests
 from tests.test_support_tickets import ACCOUNT, AGENT, CUSTOMER, OTHER_ACCOUNT, OTHER_CUSTOMER, configure_ticket_access
-from ticket_store import create_ticket
+from app.repositories.tickets import create_ticket
 
 
 SUPERVISOR = {"X-API-Key": "after-sales-supervisor-test"}

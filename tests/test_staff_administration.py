@@ -107,7 +107,7 @@ def test_admin_import_authorization_and_commits(admin_client, monkeypatch):
 
 @pytest.mark.parametrize("changes", [{"enabled": False}, {"accounts": ["other-account"]}])
 def test_losing_scope_releases_claimed_work(admin_client, changes):
-    from ticket_store import create_ticket
+    from app.repositories.tickets import create_ticket
 
     employee = admin_client.post("/api/admin/staff", headers=ADMIN, json={
         "id": "assignee-test-" + next(iter(changes)), "role": "agent", "accounts": ["work-account"],

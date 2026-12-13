@@ -343,6 +343,7 @@
 }
 
 @media (max-width: 479px) {
+  .nav-item { font-size: 10px; }
   .page-actions {
     gap: 4px;
   }

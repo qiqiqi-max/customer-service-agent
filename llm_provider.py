@@ -41,6 +41,18 @@ class ModelProviderError(APIException):
         return self.safe_message
 
 
+async def _invoke_tool(executor, call, trace):
+    started = monotonic()
+    ok = False
+    try:
+        result = await executor(call)
+        ok = not (isinstance(result, dict) and result.get("error"))
+        return result
+    finally:
+        if trace:
+            trace.tool((call.get("function") or {}).get("name", ""), started, ok)
+
+
 async def run_openai_compatible_chat(
     messages: Iterable[ArkMessage | dict],
     model: str | None = None,
@@ -48,6 +60,7 @@ async def run_openai_compatible_chat(
     tools: list[dict] | None = None,
     tool_executor=None,
     max_tool_rounds: int = 3,
+    trace=None,
 ) -> ArkChatResponse:
     settings = _provider_settings()
     provider_messages = list(messages)
@@ -67,6 +80,9 @@ async def run_openai_compatible_chat(
                 tools,
             )
         except Exception as exc:
+            if trace:
+                trace.mark("model", round_started, ok=False)
+                trace.usage(None)
             log_event(
                 "llm.openai_compatible_round",
                 level="error",
@@ -76,9 +92,11 @@ async def run_openai_compatible_chat(
                 round=round_index,
                 duration_ms=elapsed_ms(round_started),
                 error_type=exc.__class__.__name__,
-                error=str(exc),
             )
             raise
+        if trace:
+            trace.mark("model", round_started, ok=True)
+            trace.usage(payload.get("usage"))
         tool_calls = _extract_tool_calls(payload)
         log_event(
             "llm.openai_compatible_round",
@@ -94,7 +112,7 @@ async def run_openai_compatible_chat(
 
         provider_messages.append(_assistant_tool_call_message(payload))
         for tool_call in tool_calls:
-            output = await tool_executor(tool_call)
+            output = await _invoke_tool(tool_executor, tool_call, trace)
             tool_details.append(tool_detail_from_call(tool_call, output))
             provider_messages.append(tool_result_message(tool_call, output))
 
@@ -119,6 +137,7 @@ async def stream_openai_compatible_chat(
     tools: list[dict] | None = None,
     tool_executor=None,
     max_tool_rounds: int = 3,
+    trace=None,
 ) -> AsyncIterator[ArkChatCompletionChunk | ArkChatResponse]:
     """Stream content chunks as the provider produces them.
 
@@ -139,6 +158,7 @@ async def stream_openai_compatible_chat(
         round_started = monotonic()
         round_content = []
         pending_calls: dict[int, dict] = {}
+        usage = None
         response = await asyncio.to_thread(
             _open_chat_stream,
             provider_messages,
@@ -149,6 +169,7 @@ async def stream_openai_compatible_chat(
         )
         try:
             async for event in _iter_stream_events(response):
+                usage = event.get("usage") or usage
                 stream_id = stream_id or event.get("id") or f"{active_provider()}-{uuid4().hex}"
                 created = event.get("created") or created
                 selected_model = event.get("model") or selected_model
@@ -168,6 +189,9 @@ async def stream_openai_compatible_chat(
         finally:
             response.close()
 
+        if trace:
+            trace.mark("model", round_started, ok=True)
+            trace.usage(usage)
         tool_calls = [pending_calls[index] for index in sorted(pending_calls)]
         log_event(
             "llm.openai_compatible_stream_round",
@@ -185,7 +209,7 @@ async def stream_openai_compatible_chat(
             {"role": "assistant", "content": "".join(round_content), "tool_calls": tool_calls}
         )
         for tool_call in tool_calls:
-            output = await tool_executor(tool_call)
+            output = await _invoke_tool(tool_executor, tool_call, trace)
             tool_details.append(tool_detail_from_call(tool_call, output))
             provider_messages.append(tool_result_message(tool_call, output))
 

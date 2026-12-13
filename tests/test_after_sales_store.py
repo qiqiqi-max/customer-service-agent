@@ -15,7 +15,7 @@ from after_sales_store import get_ticket_refund, list_refund_work, request_ticke
 from data.refunds import RefundError, approve_refund, create_refund_request, execute_refund, get_refund_request, reject_refund
 from database import get_engine, orders, refund_requests
 from staff_directory import create_staff, update_staff
-from ticket_store import TicketConflict, TicketNotFound, claim_ticket, close_ticket, create_ticket
+from app.repositories.tickets import TicketConflict, TicketNotFound, claim_ticket, close_ticket, create_ticket
 
 
 def _order(account):

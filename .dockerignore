@@ -4,6 +4,9 @@
 !uv.lock
 !*.py
 !alembic.ini
+!app/
+!app/**/
+!app/**/*.py
 !alembic/
 alembic/**
 !alembic/env.py
