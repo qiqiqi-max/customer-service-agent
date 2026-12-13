@@ -304,6 +304,19 @@ def _build_chat_request(
     )
 
 
+class _NoProviderRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_provider_request(request, settings):
+    if settings.get("provider") != "custom":
+        return urllib.request.urlopen(request, timeout=60)
+    # Do not follow redirects or inherit proxy routing for an operator-approved endpoint.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoProviderRedirect())
+    return opener.open(request, timeout=60)
+
+
 def _post_chat_completion(
     messages: list[ArkMessage | dict],
     model: str,
@@ -313,7 +326,7 @@ def _post_chat_completion(
 ) -> dict:
     request = _build_chat_request(messages, model, temperature, settings, tools, stream=False)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with _open_provider_request(request, settings) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise _http_error(settings, exc) from exc
@@ -354,7 +367,7 @@ def _open_chat_stream(
 ):
     request = _build_chat_request(messages, model, temperature, settings, tools, stream=True)
     try:
-        return urllib.request.urlopen(request, timeout=60)
+        return _open_provider_request(request, settings)
     except urllib.error.HTTPError as exc:
         raise _http_error(settings, exc) from exc
     except (OSError, http.client.HTTPException) as exc:

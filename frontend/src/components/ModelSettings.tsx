@@ -9,11 +9,13 @@ import type { ModelConnection, ModelProvider, ModelProviderCatalog } from "../ap
 const PROVIDERS: ModelProviderCatalog["providers"] = [
   { id: "volcengine", label: "火山引擎", default_model: "" },
   { id: "deepseek", label: "DeepSeek", default_model: "" },
-  { id: "zhipu", label: "智谱", default_model: "" }
+  { id: "zhipu", label: "智谱", default_model: "" },
+  { id: "custom", label: "自定义服务商", default_model: "", base_urls: [] }
 ];
 
 function sameConnection(a: ModelConnection | null, b: ModelConnection): boolean {
-  return !!a && a.provider === b.provider && a.model === b.model.trim() && a.apiKey === b.apiKey.trim();
+  return !!a && a.provider === b.provider && a.model === b.model.trim() && a.apiKey === b.apiKey.trim()
+    && (a.provider !== "custom" || a.baseUrl === b.baseUrl?.trim());
 }
 
 export function ModelSettings(props: { onChange: (message: string) => void; accessVersion: number }) {
@@ -26,7 +28,9 @@ export function ModelSettings(props: { onChange: (message: string) => void; acce
   const [feedback, setFeedback] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
   const touched = useRef(false);
   const probe = useRef<AbortController | null>(null);
-  const applied = sameConnection(saved, draft);
+  const customUrls = catalog?.providers.find((item) => item.id === "custom")?.base_urls ?? [];
+  const customUnavailable = draft.provider === "custom" && !customUrls.includes(draft.baseUrl ?? "");
+  const applied = sameConnection(saved, draft) && !customUnavailable;
 
   useEffect(() => {
     let cancelled = false;
@@ -57,11 +61,19 @@ export function ModelSettings(props: { onChange: (message: string) => void; acce
     setDraft((current) => ({ ...current, ...patch }));
   }
 
+  function validateSelection(value: ModelConnection) {
+    const connection = validateModelConnection(value);
+    if (connection.provider === "custom" && !customUrls.includes(connection.baseUrl ?? "")) {
+      throw new Error("\u8bf7\u9009\u62e9\u540e\u7aef\u5df2\u5141\u8bb8\u7684\u81ea\u5b9a\u4e49\u5730\u5740\u3002");
+    }
+    return connection;
+  }
+
   async function testConnection() {
     cancelProbe();
     setFeedback(null);
     let connection: ModelConnection;
-    try { connection = validateModelConnection(draft); }
+    try { connection = validateSelection(draft); }
     catch (error) { setFeedback({ kind: "error", text: (error as Error).message }); return; }
     const controller = new AbortController();
     probe.current = controller;
@@ -83,7 +95,7 @@ export function ModelSettings(props: { onChange: (message: string) => void; acce
     event.preventDefault();
     cancelProbe();
     try {
-      const connection = saveModelConnection(draft);
+      const connection = saveModelConnection(validateSelection(draft));
       setSaved(connection);
       setDraft(connection);
       setVisible(false);
@@ -119,7 +131,8 @@ export function ModelSettings(props: { onChange: (message: string) => void; acce
           <label className="field"><span>模型服务商</span>
             <select value={draft.provider} onChange={(event) => {
               const provider = event.target.value as ModelProvider;
-              updateDraft({ provider, apiKey: "", model: catalog?.providers.find((item) => item.id === provider)?.default_model ?? "" });
+              updateDraft({ provider, apiKey: "", baseUrl: provider === "custom" && customUrls.length === 1 ? customUrls[0] : undefined,
+                model: catalog?.providers.find((item) => item.id === provider)?.default_model ?? "" });
             }}>
               {(catalog?.providers ?? PROVIDERS).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
@@ -130,6 +143,22 @@ export function ModelSettings(props: { onChange: (message: string) => void; acce
         </div>
         <p className="form-hint">模型 ID 需与你的服务商和账号权限匹配；默认值可按需修改。</p>
         {catalogError && <p className="connection-feedback is-error" role="alert">默认模型加载失败：{catalogError} 也可手动填写模型 ID。</p>}
+        {draft.provider === "custom" && <>
+          <label className="field"><span>API Base URL</span>
+            <select
+              value={customUrls.includes(draft.baseUrl ?? "") ? draft.baseUrl : ""}
+              onChange={(event) => updateDraft({ baseUrl: event.target.value, apiKey: "" })}
+              disabled={!customUrls.length}
+              required
+            >
+              <option value="">\u9009\u62e9\u540e\u7aef\u5df2\u5141\u8bb8\u7684\u5730\u5740</option>
+              {customUrls.map((url) => <option key={url} value={url}>{url}</option>)}
+            </select>
+          </label>
+          <p className="form-hint">{customUrls.length
+            ? "\u4f7f\u7528 OpenAI \u517c\u5bb9\u7684 Chat Completions \u63a5\u53e3\u3002\u66f4\u6362\u5730\u5740\u4f1a\u6e05\u7a7a\u5df2\u8f93\u5165\u7684 API Key\u3002"
+            : "\u6682\u65e0\u53ef\u7528\u5730\u5740\u3002\u8bf7\u7ba1\u7406\u5458\u914d\u7f6e CUSTOM_LLM_BASE_URLS \u540e\u91cd\u542f\u540e\u7aef\u3002"}</p>
+        </>}
         <div className="field">
           <label className="model-key-label" htmlFor="model-api-key">大模型 API Key</label>
           <div className="secret-field">
@@ -144,8 +173,8 @@ export function ModelSettings(props: { onChange: (message: string) => void; acce
         <div className="model-form-actions">
           <button className="btn ghost" onClick={restoreDefault} type="button">恢复服务端配置</button>
           <div className="form-actions">
-            <button className="btn" onClick={() => void testConnection()} type="button" disabled={testing}>{testing ? <Loader2 size={16} className="spin" /> : <PlugZap size={16} />}{testing ? "正在测试…" : "测试连接"}</button>
-            <button className="btn primary" type="submit" disabled={testing}>保存并使用</button>
+            <button className="btn" onClick={() => void testConnection()} type="button" disabled={testing || customUnavailable}>{testing ? <Loader2 size={16} className="spin" /> : <PlugZap size={16} />}{testing ? "正在测试…" : "测试连接"}</button>
+            <button className="btn primary" type="submit" disabled={testing || customUnavailable}>保存并使用</button>
           </div>
         </div>
       </form>

@@ -1,14 +1,15 @@
-export type ModelProvider = "volcengine" | "deepseek" | "zhipu";
+export type ModelProvider = "volcengine" | "deepseek" | "zhipu" | "custom";
 
 export type ModelConnection = {
   provider: ModelProvider;
   model: string;
   apiKey: string;
+  baseUrl?: string;
 };
 
 export type ModelProviderCatalog = {
   default_provider: ModelProvider;
-  providers: Array<{ id: ModelProvider; label: string; default_model: string }>;
+  providers: Array<{ id: ModelProvider; label: string; default_model: string; base_urls?: string[] }>;
 };
 
 export type ModelTestResult = {
@@ -22,7 +23,7 @@ const STORAGE_KEY = "csa.modelConnection";
 
 export function validateModelConnection(value: ModelConnection): ModelConnection {
   const normalized = { provider: value.provider, model: value.model.trim(), apiKey: value.apiKey.trim() };
-  if (!["volcengine", "deepseek", "zhipu"].includes(normalized.provider)) {
+  if (!["volcengine", "deepseek", "zhipu", "custom"].includes(normalized.provider)) {
     throw new Error("请选择支持的模型服务商。");
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(normalized.model)) {
@@ -30,6 +31,13 @@ export function validateModelConnection(value: ModelConnection): ModelConnection
   }
   if (!/^[\x21-\x7e]{1,4096}$/.test(normalized.apiKey)) {
     throw new Error("请填写有效的模型 API Key，不能包含空白或控制字符。");
+  }
+  if (normalized.provider === "custom") {
+    const baseUrl = value.baseUrl?.trim() ?? "";
+    if (!/^https:\/\/[^\s]+$/.test(baseUrl) || baseUrl.length > 512) {
+      throw new Error("\u8bf7\u9009\u62e9\u540e\u7aef\u5df2\u5141\u8bb8\u7684\u81ea\u5b9a\u4e49\u5730\u5740\u3002");
+    }
+    return { ...normalized, baseUrl };
   }
   return normalized;
 }

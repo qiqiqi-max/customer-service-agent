@@ -54,6 +54,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     headers["X-LLM-Provider"] = connection.provider;
     headers["X-LLM-Model"] = connection.model;
     headers["X-LLM-API-Key"] = connection.apiKey;
+    if (connection.provider === "custom" && connection.baseUrl) {
+      headers["X-LLM-Base-URL"] = connection.baseUrl;
+    }
   }
   const response = await fetch(path, {
     method: options.method ?? "GET",
