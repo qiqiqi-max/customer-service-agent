@@ -3,7 +3,7 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.engine import Connection
 
 import backend.config as config
@@ -66,8 +66,9 @@ def test_assignee_requests_refund_and_customer_tracks_after_closure(sales_client
     resource = "/api/refunds/" + refund["id"]
     assert client.post(resource + "/approve", headers=AGENT, json=body).status_code == 403
     assert client.post(resource + "/approve", headers=SUPERVISOR, json=body).status_code == 200
+    assert client.post(resource + "/execute", headers=OTHER_SUPERVISOR, json=body).status_code == 403
     assert client.post(resource + "/execute", headers=SUPERVISOR, json=body).status_code == 200
-    assert client.post(resource + "/execute", headers=SUPERVISOR, json=body).status_code == 409
+    assert_local_execution_is_unchanged_after_retry(client, refund["id"], resource, body)
     assert client.post(f"/api/support/tickets/{ticket_id}/close", headers=AGENT).status_code == 200
     customer_path = f"/api/customer/tickets/{ticket_id}"
     assert client.get(customer_path, headers=OTHER_CUSTOMER).status_code == 404
@@ -169,3 +170,17 @@ def test_supported_local_aliases_allow_ticket_refunds(sales_client, monkeypatch,
     monkeypatch.setattr(config, "business_data_provider", provider)
     queue = sales_client.get("/api/support/after-sales", headers=SUPERVISOR).json()
     assert queue["refund_supported"] is True
+
+
+def assert_local_execution_is_unchanged_after_retry(client, refund_id, resource, body):
+    with get_engine().connect() as conn:
+        key = refund_requests.c.id == refund_id
+        original = dict(conn.execute(select(refund_requests).where(key)).mappings().one())
+        order_key = (orders.c.order_id == original["order_id"]) & (orders.c.account_id == original["account_id"])
+        order = dict(conn.execute(select(orders).where(order_key)).mappings().one())
+
+    assert client.post(resource + "/execute", headers=SUPERVISOR, json=body).status_code == 409
+    with get_engine().connect() as conn:
+        assert dict(conn.execute(select(refund_requests).where(key)).mappings().one()) == original
+        assert dict(conn.execute(select(orders).where(order_key)).mappings().one()) == order
+        assert order["status"] == OrderStatus.REFUNDED.value

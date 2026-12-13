@@ -162,6 +162,9 @@ for (const width of [1440, 390]) {
       tickets: { total: 12, closed: 8, handoffs: 4, waiting: 1, ratings: 6, average: 4.7 },
       metrics: { runs: 12, success: 11, streamed: 6, p95_ms: 901, first_token_p95_ms: 250,
         tokens: null, priced: 0, metered: 0, cost_cny: null },
+      reply_queue: { active: 2, oldest_ready_seconds: 75, failed_last_hour: 3,
+        alerts: ["reply_queue_wait", "reply_failures"],
+        thresholds: { oldest_ready_seconds: 60, failed_last_hour: 3 } },
       recent: [{ id: 1, conversation_id: "example", created_at: 1797110400, provider: "mock",
         model: "Demo", duration_ms: 645, first_token_ms: 130, status: "ok", stages: [
           { name: "retrieval", duration_ms: 53, hits: 3 }, { name: "mock", duration_ms: 121 }
@@ -198,6 +201,8 @@ for (const width of [1440, 390]) {
     await page.screenshot({ path: info.outputPath("mail-workbench.png") });
     await navigation.getByRole("button", { name: "运营看板", exact: true }).click();
     await expect(page.locator(".ops-cards")).toBeVisible();
+    await expect(page.getByRole("list", { name: "回复队列提醒" })).toBeVisible();
+    await expect(page.getByRole("list", { name: "回复队列提醒" }).getByRole("listitem")).toHaveCount(2);
     await page.screenshot({ path: info.outputPath("mail-operations.png") });
     await page.locator(".run-row summary").scrollIntoViewIfNeeded();
     await expect(page.locator(".run-row summary")).toBeInViewport();

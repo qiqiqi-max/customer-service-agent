@@ -94,6 +94,8 @@ jobs:
     timeout-minutes: 20
     env:
       COMPOSE_PROJECT_NAME: csa-delivery-ci
+      APP_IMAGE: csa-delivery-ci-app:${{ github.sha }}
+      APP_REVISION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
       - name: Set up a disposable deployment
@@ -117,7 +119,14 @@ jobs:
       - name: Build, migrate and start with Compose
         run: |
           docker compose --env-file "$PRODUCTION_ENV_FILE" config --quiet
-          docker compose --env-file "$PRODUCTION_ENV_FILE" up --build --wait --wait-timeout 180
+          docker compose --env-file "$PRODUCTION_ENV_FILE" build app
+          docker image inspect "$APP_IMAGE" --format 'revision={{index .Config.Labels "org.opencontainers.image.revision"}} content={{.Id}}'
+          test "$(docker image inspect "$APP_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$APP_REVISION"
+          docker compose --env-file "$PRODUCTION_ENV_FILE" up --no-build --wait --wait-timeout 180
+          for service in app migrate; do
+            container="$(docker compose --env-file "$PRODUCTION_ENV_FILE" ps -aq "$service")"
+            test "$(docker inspect "$container" --format '{{.Image}}')" = "$(docker image inspect "$APP_IMAGE" --format '{{.Id}}')"
+          done
       - name: Verify production readiness and account boundaries
         run: |
           python3 - <<'PY'
@@ -153,6 +162,8 @@ jobs:
             'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' <<'SQL'
           CREATE DATABASE csa_delivery_restore CHARACTER SET utf8mb4;
           GRANT ALL PRIVILEGES ON csa_delivery_restore.* TO 'delivery_app'@'%';
+          CREATE DATABASE csa_delivery_unmigrated CHARACTER SET utf8mb4;
+          GRANT ALL PRIVILEGES ON csa_delivery_unmigrated.* TO 'delivery_app'@'%';
           SQL
           python3 -m backend.tools.mysql_backup --compose --env-file "$PRODUCTION_ENV_FILE" \
             backup --database csa_delivery --output "$RUNNER_TEMP/delivery.sql"
@@ -166,6 +177,50 @@ jobs:
           SQL
           )"
           test "$result" = "1"
+      - name: Rehearse recovery with the exact tested application image
+        env:
+          RECOVERY_DATABASE_URL: mysql+pymysql://delivery_app:ci_delivery_database_only@db:3306/csa_delivery_restore?charset=utf8mb4
+        run: |
+          container="$(docker compose --env-file "$PRODUCTION_ENV_FILE" run -d --no-deps \
+            -p 127.0.0.1:18091:8080 -e DATABASE_URL="$RECOVERY_DATABASE_URL" app)"
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          test "$(docker inspect "$container" --format '{{.Image}}')" = \
+            "$(docker image inspect "$APP_IMAGE" --format '{{.Id}}')"
+          python3 - <<'PY'
+          import json
+          import time
+          from urllib.error import URLError
+          from urllib.request import Request, urlopen
+
+          for _ in range(45):
+              try:
+                  with urlopen("http://127.0.0.1:18091/ready", timeout=2) as response:
+                      assert json.load(response)["checks"]["conversation_store"] is True
+                  break
+              except (URLError, ConnectionError, TimeoutError):
+                  # Docker can publish the port before the application is accepting requests.
+                  time.sleep(1)
+          else:
+              raise SystemExit("Recovered app did not become ready")
+          request = Request("http://127.0.0.1:18091/api/customer/tickets",
+                            headers={"X-Customer-Key": "ci-delivery-customer-key"})
+          with urlopen(request, timeout=5) as response:
+              assert response.status == 200
+          with urlopen("http://127.0.0.1:18090/ready", timeout=5) as response:
+              assert response.status == 200
+          PY
+      - name: Reject an unmigrated candidate without interrupting the verified instance
+        env:
+          CANDIDATE_DATABASE_URL: mysql+pymysql://delivery_app:ci_delivery_database_only@db:3306/csa_delivery_unmigrated?charset=utf8mb4
+        run: |
+          log="$RUNNER_TEMP/rejected-candidate.log"
+          code=0
+          timeout 45s docker compose --env-file "$PRODUCTION_ENV_FILE" run --rm --no-deps -T \
+            -e DATABASE_URL="$CANDIDATE_DATABASE_URL" app > "$log" 2>&1 || code=$?
+          test "$code" -gt 0
+          test "$code" -lt 124
+          grep -F 'Database migration is required before launching the production app.' "$log"
+          curl --fail --silent --show-error http://127.0.0.1:18090/ready >/dev/null
       - name: Stop the disposable deployment
         if: always()
         run: |

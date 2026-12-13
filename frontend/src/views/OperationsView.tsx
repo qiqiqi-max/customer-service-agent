@@ -13,6 +13,8 @@ type Report = {
   tickets: { total: number; closed: number; handoffs: number; waiting: number; ratings: number; average: number | null };
   metrics: { runs: number; success: number; streamed: number; p95_ms: number | null; first_token_p95_ms: number | null;
     tokens: number | null; priced: number; metered: number; cost_cny: number | null };
+  reply_queue?: { active: number; oldest_ready_seconds: number | null; failed_last_hour: number;
+    alerts: string[]; thresholds: { oldest_ready_seconds: number; failed_last_hour: number } };
   recent: Run[];
 };
 
@@ -48,7 +50,7 @@ function Trace({ run }: { run: Run }) {
 }
 
 function Overview({ report }: { report: Report }) {
-  const { tickets: t, metrics: m, trend, recent } = report;
+  const { tickets: t, metrics: m, trend, recent, reply_queue: queue } = report;
   const max = Math.max(1, ...trend.map(d => d.count));
   const cards = [
     ["新会话", trend.reduce((sum, d) => sum + d.count, 0), `其中工单 ${t.total} 单`],
@@ -60,6 +62,17 @@ function Overview({ report }: { report: Report }) {
     <div className="ops-cards">{cards.map(([name, value, hint]) =>
       <div className="panel" key={name}><span>{name}</span><strong>{value}</strong><small>{hint}</small></div>
     )}</div>
+    {queue && <section className="panel">
+      <div className="panel-head"><h2>回复队列</h2><small>近 1 小时失败 {queue.failed_last_hour} 次</small></div>
+      <dl className="ops-metrics">
+        <dt>正在处理或等待</dt><dd>{queue.active}</dd>
+        <dt>最久待调度</dt><dd>{queue.oldest_ready_seconds == null ? "无" : `${queue.oldest_ready_seconds} 秒`}</dd>
+      </dl>
+      {queue.alerts.length > 0 && <ul className="ops-alerts" aria-label="回复队列提醒">
+        {queue.alerts.includes("reply_queue_wait") && <li>待调度回复已等待至少 {queue.thresholds.oldest_ready_seconds} 秒，请检查回复服务。</li>}
+        {queue.alerts.includes("reply_failures") && <li>近 1 小时自动回复失败达到 {queue.thresholds.failed_last_hour} 次，请优先查看客服待办。</li>}
+      </ul>}
+    </section>}
     <div className="ops-panels">
       <section className="panel">
         <div className="panel-head"><h2>每日新会话</h2><small>按北京时间统计</small></div>
