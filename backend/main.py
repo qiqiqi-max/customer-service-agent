@@ -2,10 +2,22 @@
 # Licensed under the "火山方舟" 原型应用软件自用许可协议
 
 import os
+import sys
+
+try:
+    from arkitect.core.component.bot.server import BotServer
+except ModuleNotFoundError as exc:
+    if exc.name != "arkitect":
+        raise
+    raise ModuleNotFoundError(
+        f"arkitect is missing from {sys.executable}. From the project root, "
+        "run 'uv sync --frozen' and use 'uv run --frozen python -m backend.main'.",
+        name="arkitect",
+    ) from exc
+
 import backend.config as config
 from backend.admin_api import admin_router
 from fastapi.middleware.cors import CORSMiddleware
-from arkitect.core.component.bot.server import BotServer
 from arkitect.launcher.runner import get_endpoint_config, get_runner
 from arkitect.telemetry.trace.setup import setup_tracing
 from arkitect.utils.context import set_resource_id, set_resource_type
@@ -212,7 +224,8 @@ def run_server() -> None:
     else:
         migrate_database()
     port = os.getenv("_FAAS_RUNTIME_PORT")
-    server.run(app=server.app, port=int(port) if port else 8080, host="0.0.0.0")
+    host = os.getenv("_FAAS_RUNTIME_HOST") or "0.0.0.0"
+    server.run(app=server.app, port=int(port) if port else 8080, host=host)
 
 
 if __name__ == "__main__":

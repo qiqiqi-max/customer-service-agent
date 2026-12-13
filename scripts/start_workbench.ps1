@@ -1,3 +1,5 @@
+param([switch]$BackendOnly, [switch]$NoBrowser)
+
 $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $PSScriptRoot
@@ -56,9 +58,7 @@ function Wait-ForService {
 
 Set-Location $scriptDir
 
-if (-not (Test-Path $pythonExe)) {
-    throw "Python virtual environment not found: $pythonExe"
-}
+& (Join-Path $PSScriptRoot "setup_backend.ps1")
 
 if (-not (Test-Path $alembicExe)) {
     throw "Alembic executable not found: $alembicExe"
@@ -68,7 +68,7 @@ if (-not (Test-Path $envFile)) {
     throw "Missing .env.local. Copy .env.local.example to .env.local first."
 }
 
-if (-not (Test-Path $frontendDir)) {
+if (-not $BackendOnly -and -not (Test-Path $frontendDir)) {
     throw "Frontend directory not found: $frontendDir"
 }
 
@@ -77,19 +77,22 @@ Load-EnvFile -Path $envFile
 
 Write-Step "Applying database migrations"
 & $alembicExe -c (Join-Path $scriptDir "alembic.ini") upgrade head
+if ($LASTEXITCODE -ne 0) { throw "Database migration failed. Backend startup stopped." }
 
 $port = [System.Environment]::GetEnvironmentVariable("_FAAS_RUNTIME_PORT", "Process")
 if (-not $port) {
-    $port = "8080"
+    $port = "8090"
+    $env:_FAAS_RUNTIME_PORT = $port
 }
+$env:_FAAS_RUNTIME_HOST = "127.0.0.1"
 
 $backendUrl = "http://127.0.0.1:$port"
-$workbenchUrl = "http://127.0.0.1:5173"
+$workbenchUrl = "http://127.0.0.1:5175"
 
 $backendRunning = $false
 try {
-    $ping = Invoke-WebRequest -UseBasicParsing "$backendUrl/v1/ping" -TimeoutSec 3
-    $backendRunning = $ping.StatusCode -eq 200
+    $ping = Invoke-RestMethod "$backendUrl/health" -TimeoutSec 3
+    $backendRunning = $ping.service -eq "customer-service-agent"
 } catch {
     $backendRunning = $false
 }
@@ -97,30 +100,43 @@ try {
 if (-not $backendRunning) {
     Write-Step "Starting backend"
     Start-Process -FilePath $pythonExe -ArgumentList "-m", "backend.main" -WorkingDirectory $scriptDir -WindowStyle Hidden | Out-Null
-    Wait-ForService -HealthUrl "$backendUrl/v1/ping"
+}
+Wait-ForService -HealthUrl "$backendUrl/ready"
+if ($BackendOnly) {
+    Write-Step "Backend ready at $backendUrl"
+    return
 }
 
 if (-not (Test-Path (Join-Path $frontendDir "node_modules"))) {
     Write-Step "Installing frontend dependencies"
     Push-Location $frontendDir
-    npm.cmd install
-    Pop-Location
+    try {
+        npm.cmd install
+        if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
+    } finally {
+        Pop-Location
+    }
 }
 
-$frontendRunning = Get-CimInstance Win32_Process | Where-Object {
-    $_.CommandLine -like "*customer-service-agent*frontend*" -and
-    ($_.CommandLine -like "*vite*" -or $_.CommandLine -like "*npm*")
-}
+$frontendRunning = $null
+try {
+    $frontendRunning = Invoke-WebRequest -UseBasicParsing $workbenchUrl -TimeoutSec 3
+} catch { }
 
 if (-not $frontendRunning) {
     Write-Step "Starting frontend workbench"
     Start-Process -FilePath "npm.cmd" -ArgumentList "run", "dev" -WorkingDirectory $frontendDir -WindowStyle Hidden | Out-Null
-    Start-Sleep -Seconds 3
+    Wait-ForService -HealthUrl $workbenchUrl
+    $frontendRunning = Invoke-WebRequest -UseBasicParsing $workbenchUrl -TimeoutSec 3
 }
+if ($frontendRunning.Content -notmatch "Customer Service Agent Workbench") {
+    throw "Port 5175 is serving another application."
+}
+Wait-ForService -HealthUrl "$workbenchUrl/ready"
 
 Write-Step "Workbench is ready"
 Write-Host ""
 Write-Host "Frontend URL: $workbenchUrl" -ForegroundColor Green
 Write-Host "Backend URL:  $backendUrl" -ForegroundColor Green
 Write-Host ""
-Start-Process $workbenchUrl | Out-Null
+if (-not $NoBrowser) { Start-Process $workbenchUrl | Out-Null }

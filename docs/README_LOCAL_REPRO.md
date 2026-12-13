@@ -19,20 +19,20 @@ Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`
 (including `arkitect` and the langchain packages it needs):
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install uv
-uv sync
+python -m pip install uv  # Skip if uv is already installed
+.\scripts\setup_backend.ps1
 ```
 
-`uv sync` also installs the `dev` group (pytest). Run the tests with
-`uv run pytest`.
+Both Windows launchers also run this check. Select `.venv\Scripts\python.exe`
+in your IDE. The setup script does not activate the environment in your shell.
+Use `uv run --frozen pytest` to run tests with the project interpreter.
 
 ## 3) Environment variables
 
 For local development, use local MySQL:
 
 ```powershell
+$env:_FAAS_RUNTIME_PORT="8090"
 $env:MOCK_MODE="False"
 $env:LANGUAGE="zh"
 $env:DATABASE_URL="mysql+pymysql://customer_service_agent:change_me@127.0.0.1:3306/customer_service"
@@ -45,7 +45,7 @@ stored in MySQL and can be viewed from Navicat through the project-only account.
 
 For real VolcEngine integration, set `MOCK_MODE=False` and configure:
 
-Set in the same PowerShell window where `python -m backend.main` will be started:
+Set in the same PowerShell window where `uv run --frozen python -m backend.main` will be started:
 
 ```powershell
 $env:VOLC_ACCESSKEY="your_ak"
@@ -160,13 +160,13 @@ This script will:
 - apply Alembic database migrations
 - preserve existing data and leave a production database empty until actual business data is imported
 - start the backend
-- wait for `/v1/ping`
+- wait for `/ready`
 - start the React workbench
-- open the browser at `http://127.0.0.1:5173`
+- open the browser at `http://127.0.0.1:5175`
 
 Only `MOCK_MODE=True` or `BUSINESS_DATA_PROVIDER=mock` enables automatic demo
 seeding. Use a separate demo database. To explicitly populate starter data there,
-run `python -m backend.tools.seed_mysql_data`; production queries never create demo orders.
+run `uv run --frozen python -m backend.tools.seed_mysql_data`; production queries never create demo orders.
 
 To intentionally reset starter product/order/tracking/FAQ data in a demo database, run:
 
@@ -191,7 +191,7 @@ This script will stop the running `backend.main` process for `customer-service-a
 Run in another terminal:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8080/v1/ping
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8090/v1/ping
 ```
 
 Expected: `StatusCode : 200`
@@ -200,7 +200,7 @@ Expected: `StatusCode : 200`
 
 After the workbench starts, open the browser:
 
-`http://127.0.0.1:5173`
+`http://127.0.0.1:5175`
 
 This page provides a lightweight web UI for:
 
@@ -217,7 +217,7 @@ This page provides a lightweight web UI for:
 ### 6.1 Products
 
 ```powershell
-Invoke-RestMethod -Method GET "http://127.0.0.1:8080/api/v3/bots/chat/completions/products"
+Invoke-RestMethod -Method GET "http://127.0.0.1:8090/api/v3/bots/chat/completions/products"
 ```
 
 ### 6.2 Completions
@@ -235,7 +235,7 @@ $body = @{
 } | ConvertTo-Json -Depth 8
 
 $resp = Invoke-WebRequest -Method POST `
-  -Uri "http://127.0.0.1:8080/api/v3/bots/chat/completions" `
+  -Uri "http://127.0.0.1:8090/api/v3/bots/chat/completions" `
   -ContentType "application/json" `
   -Body $body
 ```
@@ -251,7 +251,7 @@ $faq = @{
 } | ConvertTo-Json -Depth 5
 
 Invoke-RestMethod -Method POST `
-  -Uri "http://127.0.0.1:8080/api/v3/bots/chat/completions/save_faq" `
+  -Uri "http://127.0.0.1:8090/api/v3/bots/chat/completions/save_faq" `
   -ContentType "application/json" `
   -Body $faq
 ```
@@ -269,7 +269,7 @@ $qcBody = @{
 } | ConvertTo-Json -Depth 8
 
 $qcResp = Invoke-WebRequest -Method POST `
-  -Uri "http://127.0.0.1:8080/api/v3/bots/chat/completions/quality_inspection" `
+  -Uri "http://127.0.0.1:8090/api/v3/bots/chat/completions/quality_inspection" `
   -ContentType "application/json" `
   -Body $qcBody
 ```
@@ -287,7 +287,7 @@ $nqBody = @{
 } | ConvertTo-Json -Depth 8
 
 $nqResp = Invoke-WebRequest -Method POST `
-  -Uri "http://127.0.0.1:8080/api/v3/bots/chat/completions/next_question" `
+  -Uri "http://127.0.0.1:8090/api/v3/bots/chat/completions/next_question" `
   -ContentType "application/json" `
   -Body $nqBody
 ```

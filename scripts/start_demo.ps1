@@ -114,9 +114,7 @@ function Wait-ForService {
 
 Set-Location $scriptDir
 
-if (-not (Test-Path $pythonExe)) {
-    throw "Python virtual environment not found: $pythonExe"
-}
+& (Join-Path $PSScriptRoot "setup_backend.ps1")
 
 if (-not (Test-Path $alembicExe)) {
     throw "Alembic executable not found: $alembicExe"
@@ -131,6 +129,7 @@ Load-EnvFile -Path $envFile
 
 Write-Step "Applying database migrations"
 & $alembicExe -c (Join-Path $scriptDir "alembic.ini") upgrade head
+if ($LASTEXITCODE -ne 0) { throw "Database migration failed. Backend startup stopped." }
 Test-RequiredEnv
 $port = [System.Environment]::GetEnvironmentVariable("_FAAS_RUNTIME_PORT", "Process")
 if (-not $port) {

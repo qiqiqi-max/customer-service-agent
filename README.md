@@ -198,11 +198,11 @@ Alembic 负责维护表结构迁移。当前迁移已经覆盖会话表外键、
 ### 1. 安装后端依赖
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install uv
-uv sync
+python -m pip install uv  # 已安装 uv 时跳过
+.\scripts\setup_backend.ps1
 ```
+
+两个 Windows 启动脚本都会自动执行上述依赖检查。IDE 请选择 `.venv\Scripts\python.exe`。若提示 `No module named 'arkitect'`，可用 `uv run --frozen python -c "import backend.main"` 验证项目环境，避免在系统 Python 中单独安装或降级依赖。
 
 ### 2. 安装前端依赖
 
@@ -251,7 +251,9 @@ BUSINESS_DATA_PROVIDER=mysql
 .\scripts\start_workbench.ps1
 ```
 
-启动脚本会执行数据库迁移。正式模式的空数据库需要导入实际商品和业务数据；新账号查询订单会返回空列表。
+启动脚本会加载 `.env.local` 并执行数据库迁移。在 CodeG 终端中只启动后端可用 `.\scripts\start_workbench.ps1 -BackendOnly`，同时启动前后端且不打开浏览器可用 `.\scripts\start_workbench.ps1 -NoBrowser`。后端默认监听本机 8090 端口，修改 `_FAAS_RUNTIME_PORT` 后需重启 Vite 以更新代理。
+
+正式模式的空数据库需要导入实际商品和业务数据，新账号查询订单会返回空列表。
 
 只有 `MOCK_MODE=True` 或 `BUSINESS_DATA_PROVIDER=mock` 才自动生成演示数据，请使用专门的演示数据库。也可以在演示数据库中显式初始化样例数据：
 
@@ -268,7 +270,7 @@ BUSINESS_DATA_PROVIDER=mysql
 前端工作台：
 
 ```text
-http://127.0.0.1:5173
+http://127.0.0.1:5175
 ```
 
 后端健康检查：
