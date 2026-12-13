@@ -57,6 +57,18 @@
 
 [本地复现指南](docs/README_LOCAL_REPRO.md) · [API 文档](docs/API.md)
 
+## 自定义模型服务商
+
+由管理员在服务端环境变量或 `.env.local` 配置允许的地址，多个地址用逗号分隔。保存后重启后端：
+
+```dotenv
+CUSTOM_LLM_BASE_URLS=https://llm.example.com/v1,https://gateway.example.com/openai/v1
+```
+
+打开 **接入配置 → 模型服务商 → 自定义服务商**，选择已允许的 Base URL，填入模型 ID 和该服务的 API Key，再点 **测试连接 → 保存并使用**。仅兼容 OpenAI 格式的 Chat Completions 接口，不支持只提供 Responses API 的服务。配置保留在当前标签页，不写入服务端数据库，也不改变客户工单后台模型。
+
+只应允许组织信任的公网 HTTPS 域名：选中后，模型输入及工具上下文可能被发送给该服务商。工作台不能自行添加目的地，自定义请求不跟随重定向、不使用进程的代理环境变量。生产环境仍应限制出站网络访问。
+
 ## 技术栈
 
 ### 后端

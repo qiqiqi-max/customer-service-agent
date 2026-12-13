@@ -3,6 +3,7 @@ import io
 import json
 import threading
 import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
@@ -147,7 +148,7 @@ def test_model_key_cannot_replace_backend_access_key(model_client):
 def test_provider_catalog_does_not_disclose_server_keys(model_client):
     response = model_client.get("/api/llm/providers", headers={"X-API-Key": "business-secret"})
     assert response.status_code == 200
-    assert {item["id"] for item in response.json()["providers"]} == {"deepseek", "zhipu", "volcengine"}
+    assert {item["id"] for item in response.json()["providers"]} == {"deepseek", "zhipu", "volcengine", "custom"}
     assert "server-model-secret" not in response.text
     assert "business-secret" not in response.text
 
@@ -244,3 +245,97 @@ def test_malformed_completion_fields_are_sanitized_before_sdk_handling(model_cli
     assert response.status_code == 502
     assert "ModelProviderError" in response.text or "模型服务" in response.text
     assert private not in response.text + caplog.text
+
+
+CUSTOM_URL = "https://provider.example.com/openai/v1"
+
+
+def custom_headers(**overrides):
+    return {**model_headers("custom"), "X-LLM-Base-URL": CUSTOM_URL, **overrides}
+
+
+@pytest.mark.parametrize("path,body,field", [
+    ("/api/llm/test", None, "status"),
+    ("/api/chat", {"account_id": "model-ui", "message": "hello", "support_functions": []}, "answer"),
+    ("/api/summary", {"messages": [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"}]}, "summary"),
+    ("/api/quality-check", {"account_id": "model-ui", "content": "hello"}, "result"),
+])
+def test_allowed_custom_provider_handles_probe_chat_summary_and_quality(
+    model_client, monkeypatch, path, body, field,
+):
+    monkeypatch.setattr(config, "custom_llm_base_urls", CUSTOM_URL + "/chat/completions/")
+    with patch("urllib.request.build_opener") as opener:
+        opener.return_value.open.return_value = completion(content="Custom reply")
+        response = model_client.post(path, headers=custom_headers(), json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()[field] == ("connected" if field == "status" else "Custom reply")
+    request = opener.return_value.open.call_args.args[0]
+    assert request.full_url == CUSTOM_URL + "/chat/completions"
+    assert request.get_header("Authorization") == "Bearer page-model-secret"
+    assert json.loads(request.data)["model"] == "page-model"
+    assert "page-model-secret" not in response.text
+    assert config.llm_provider == "deepseek"
+
+
+def test_custom_provider_uses_the_same_guard_for_streams(model_client, monkeypatch):
+    monkeypatch.setattr(config, "custom_llm_base_urls", CUSTOM_URL)
+    event = {"id": "custom-stream", "model": "page-model", "choices": [
+        {"index": 0, "delta": {"role": "assistant", "content": "custom stream reply"}, "finish_reason": "stop"}
+    ]}
+    data = f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n".encode()
+    with patch("urllib.request.build_opener") as opener:
+        opener.return_value.open.return_value = io.BytesIO(data)
+        response = model_client.post("/api/v3/bots/chat/completions", headers=custom_headers(), json={
+            "model": "page-model", "stream": True, "messages": [{"role": "user", "content": "hi"}],
+        })
+    assert response.status_code == 200
+    assert "custom stream reply" in response.text
+    assert opener.return_value.open.call_args.args[0].full_url == CUSTOM_URL + "/chat/completions"
+    assert json.loads(opener.return_value.open.call_args.args[0].data)["stream"] is True
+
+
+@pytest.mark.parametrize("provider,url", [
+    ("custom", ""), ("custom", "https://another.example.com/v1"),
+    ("custom", "https://provider.example.com/another/v1"),
+    ("custom", "http://provider.example.com/openai/v1"),
+    ("deepseek", CUSTOM_URL),
+])
+def test_custom_destination_requires_an_exact_admin_allowlist_match(model_client, monkeypatch, provider, url):
+    monkeypatch.setattr(config, "custom_llm_base_urls", CUSTOM_URL)
+    with patch("urllib.request.build_opener") as custom, patch("urllib.request.urlopen") as official:
+        response = model_client.post("/api/llm/test", headers=custom_headers(
+            **{"X-LLM-Provider": provider, "X-LLM-Base-URL": url},
+        ))
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "InvalidModelConfig"
+    custom.assert_not_called()
+    official.assert_not_called()
+    assert "page-model-secret" not in response.text
+
+
+def test_catalog_exposes_only_valid_deduplicated_addresses(model_client, monkeypatch):
+    monkeypatch.setattr(config, "custom_llm_base_urls", ",".join([
+        CUSTOM_URL + "/", "https://PROVIDER.example.com:443/openai/v1/chat/completions",
+        "http://provider.example.com/v1", "https://localhost/v1", "https://127.0.0.1/v1",
+        "https://provider.example.com/v1?secret=value",
+    ]))
+    data = model_client.get("/api/llm/providers", headers={"X-API-Key": "business-secret"}).json()
+    assert data["default_provider"] == "deepseek"
+    custom = next(p for p in data["providers"] if p["id"] == "custom")
+    assert custom["base_urls"] == [CUSTOM_URL]
+    assert "secret=value" not in json.dumps(data)
+
+
+def test_custom_transport_disables_proxy_and_refuses_redirect(model_client, monkeypatch):
+    from backend.llm_provider import _NoProviderRedirect
+
+    monkeypatch.setattr(config, "custom_llm_base_urls", CUSTOM_URL)
+    with patch("urllib.request.build_opener") as opener:
+        opener.return_value.open.side_effect = urllib.error.HTTPError(CUSTOM_URL, 302, "", {}, io.BytesIO())
+        response = model_client.post("/api/llm/test", headers=custom_headers())
+    assert response.status_code == 502
+    assert "page-model-secret" not in response.text
+    proxy, redirects = opener.call_args.args
+    assert isinstance(proxy, urllib.request.ProxyHandler) and not proxy.proxies
+    assert isinstance(redirects, _NoProviderRedirect)
+    assert redirects.redirect_request(None, None, 302, "", {}, "https://another.example.com") is None

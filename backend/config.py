@@ -72,6 +72,7 @@ log_to_stdout = os.getenv("LOG_TO_STDOUT", "False").lower() in (
     "yes",
 )
 llm_provider = os.getenv("LLM_PROVIDER", "volcengine").lower()
+custom_llm_base_urls = os.getenv("CUSTOM_LLM_BASE_URLS", "")
 deepseek_api_key = os.getenv("DEEPSEEK_API_KEY", "")
 deepseek_base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 deepseek_model = os.getenv("DEEPSEEK_MODEL", "deepseekv4pro")
