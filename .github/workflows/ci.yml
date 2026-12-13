@@ -22,7 +22,7 @@ jobs:
       - name: Run tests
         run: uv run pytest -q
       - name: Check retrieval, tool selection and refund handoff
-        run: uv run python -m evaluations.run
+        run: uv run python -m backend.evaluations.run
 
   mysql:
     runs-on: ubuntu-latest
@@ -154,9 +154,9 @@ jobs:
           CREATE DATABASE csa_delivery_restore CHARACTER SET utf8mb4;
           GRANT ALL PRIVILEGES ON csa_delivery_restore.* TO 'delivery_app'@'%';
           SQL
-          python3 -m tools.mysql_backup --compose --env-file "$PRODUCTION_ENV_FILE" \
+          python3 -m backend.tools.mysql_backup --compose --env-file "$PRODUCTION_ENV_FILE" \
             backup --database csa_delivery --output "$RUNNER_TEMP/delivery.sql"
-          python3 -m tools.mysql_backup --compose --env-file "$PRODUCTION_ENV_FILE" \
+          python3 -m backend.tools.mysql_backup --compose --env-file "$PRODUCTION_ENV_FILE" \
             restore --database csa_delivery_restore --input "$RUNNER_TEMP/delivery.sql"
           result="$(docker compose --env-file "$PRODUCTION_ENV_FILE" exec -T db sh -c \
             'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --user="$MYSQL_USER" --batch --skip-column-names' <<'SQL'

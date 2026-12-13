@@ -11,22 +11,22 @@ from arkitect.types.llm.model import (
     ToolDetail,
 )
 
-import conversation_store
-from audit_store import (
+import backend.conversation_store as conversation_store
+from backend.audit_store import (
     list_faq_candidates,
     list_quality_reviews,
     save_faq_candidate,
     save_quality_review,
 )
-from database import dispose_engines, get_engine, init_db
-from llm_provider import _make_response
+from backend.database import dispose_engines, get_engine, init_db
+from backend.llm_provider import _make_response
 
 
 class TestDatabasePersistence(unittest.TestCase):
     def test_tool_calls_are_persisted_separately(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = str(Path(tmp_dir) / "conversations.sqlite3")
-            with patch("conversation_store.config.conversation_db_path", db_path):
+            with patch("backend.conversation_store.config.conversation_db_path", db_path):
                 conversation_id = conversation_store.ensure_conversation(None, "100000")
                 request = ArkChatRequest(
                     stream=False,
@@ -79,7 +79,7 @@ class TestDatabasePersistence(unittest.TestCase):
     def test_audit_records_are_scoped_by_account(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = str(Path(tmp_dir) / "audit.sqlite3")
-            with patch("conversation_store.config.conversation_db_path", db_path):
+            with patch("backend.conversation_store.config.conversation_db_path", db_path):
                 save_quality_review(
                     account_id="account_a",
                     content="回复 A",
@@ -119,15 +119,15 @@ class TestDatabasePersistence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             first_path = str(Path(tmp_dir) / "first.sqlite3")
             second_path = str(Path(tmp_dir) / "second.sqlite3")
-            with patch("database.ensure_seed_data") as seed, patch("config.mock_mode", True):
-                with patch("conversation_store.config.conversation_db_path", first_path):
+            with patch("backend.database.ensure_seed_data") as seed, patch("backend.config.mock_mode", True):
+                with patch("backend.conversation_store.config.conversation_db_path", first_path):
                     init_db()
                     init_db()
-                with patch("conversation_store.config.conversation_db_path", second_path):
+                with patch("backend.conversation_store.config.conversation_db_path", second_path):
                     init_db()
                 first_url_seeded = seed.call_count
                 dispose_engines()
-                with patch("conversation_store.config.conversation_db_path", first_path):
+                with patch("backend.conversation_store.config.conversation_db_path", first_path):
                     init_db()
 
         self.assertEqual(first_url_seeded, 2)

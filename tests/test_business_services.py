@@ -2,12 +2,12 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from business_services import (
+from backend.business_services import (
     LocalDatabaseBusinessDataService,
     get_business_service,
     reset_business_service,
 )
-from data.refunds import RefundError, RefundStatus
+from backend.data.refunds import RefundError, RefundStatus
 from tests.fixtures import seed_demo_account
 
 
@@ -107,7 +107,7 @@ class TestLocalDatabaseBusinessDataService(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(unknown, foreign)
 
     async def test_tracking_number_enforces_order_status(self):
-        from data.orders import OrderStatus, update_order_status
+        from backend.data.orders import OrderStatus, update_order_status
 
         orders = await self.service.get_all_orders(self.account_id)
         order = next(item for item in orders if item.get("tracking_number"))
@@ -129,7 +129,7 @@ class TestBusinessServiceFactory(unittest.TestCase):
         reset_business_service()
 
     def test_mysql_provider_uses_local_database_service(self):
-        with patch("business_services.config.business_data_provider", "mysql"):
+        with patch("backend.business_services.config.business_data_provider", "mysql"):
             service = get_business_service()
 
         self.assertIsInstance(service, LocalDatabaseBusinessDataService)

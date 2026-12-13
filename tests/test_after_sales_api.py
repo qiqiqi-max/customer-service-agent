@@ -6,14 +6,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import update
 from sqlalchemy.engine import Connection
 
-import config
-import main
-from audit_store import save_faq_candidate
-from business_import import BusinessImport, import_business_data
-from data.orders import OrderStatus
-from database import get_engine, orders, refund_requests
+import backend.config as config
+import backend.main as main
+from backend.audit_store import save_faq_candidate
+from backend.business_import import BusinessImport, import_business_data
+from backend.data.orders import OrderStatus
+from backend.database import get_engine, orders, refund_requests
 from tests.test_support_tickets import ACCOUNT, AGENT, CUSTOMER, OTHER_ACCOUNT, OTHER_CUSTOMER, configure_ticket_access
-from app.repositories.tickets import create_ticket
+from backend.app.repositories.tickets import create_ticket
 
 
 SUPERVISOR = {"X-API-Key": "after-sales-supervisor-test"}

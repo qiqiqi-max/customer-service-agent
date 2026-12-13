@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-import config
-import main
-from business_services import reset_business_service
+import backend.config as config
+import backend.main as main
+from backend.business_services import reset_business_service
 from tests.test_dify_isolation import JsonResponse
 
 
@@ -19,8 +19,8 @@ def http_client(monkeypatch):
     monkeypatch.setattr(config, "business_data_provider", "http")
     monkeypatch.setattr(config, "business_api_base_url", "https://business.invalid")
     monkeypatch.setattr(config, "business_api_key", "upstream-secret")
-    monkeypatch.setattr("app.core.auth.api_keys", ["business-key"])
-    monkeypatch.setattr("app.core.auth.refund_approver_keys", ["approver-key"])
+    monkeypatch.setattr("backend.app.core.auth.api_keys", ["business-key"])
+    monkeypatch.setattr("backend.app.core.auth.refund_approver_keys", ["approver-key"])
     reset_business_service()
     with TestClient(main.create_server().app, raise_server_exceptions=False) as client:
         yield client
@@ -92,7 +92,7 @@ def test_remote_refund_transport_failures_return_bad_gateway(http_client, failur
 @pytest.mark.parametrize("failure", ["incomplete_body", "remote_disconnect", "connection_reset", "invalid_utf8"])
 def test_remote_refund_broken_responses_return_safe_bad_gateway(http_client, action, failure):
     private_detail = "private-payment upstream-secret"
-    with patch("urllib.request.urlopen") as call, patch("business_services.log_event") as logged:
+    with patch("urllib.request.urlopen") as call, patch("backend.business_services.log_event") as logged:
         body = call.return_value.__enter__.return_value
         if failure == "incomplete_body":
             body.read.side_effect = http.client.IncompleteRead(private_detail.encode(), 100)

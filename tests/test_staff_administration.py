@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
-import main
-from database import get_engine
+import backend.main as main
+from backend.database import get_engine
 
 
 ADMIN = {"X-API-Key": "bootstrap-admin-test-key"}
@@ -77,7 +77,7 @@ def test_bootstrap_employee_is_not_overwritten(admin_client):
 
 
 def test_admin_import_authorization_and_commits(admin_client, monkeypatch):
-    import config
+    import backend.config as config
 
     monkeypatch.setattr(config, "business_data_provider", "mysql")
     path = "/api/admin/business/import"
@@ -107,7 +107,7 @@ def test_admin_import_authorization_and_commits(admin_client, monkeypatch):
 
 @pytest.mark.parametrize("changes", [{"enabled": False}, {"accounts": ["other-account"]}])
 def test_losing_scope_releases_claimed_work(admin_client, changes):
-    from app.repositories.tickets import create_ticket
+    from backend.app.repositories.tickets import create_ticket
 
     employee = admin_client.post("/api/admin/staff", headers=ADMIN, json={
         "id": "assignee-test-" + next(iter(changes)), "role": "agent", "accounts": ["work-account"],
@@ -141,8 +141,8 @@ def test_bootstrap_admin_can_provision_staff_for_a_customer_after_startup(monkey
 
 def test_import_preserves_the_state_of_an_order_with_approved_refund(admin_client, monkeypatch):
     import asyncio
-    import config
-    from data.refunds import approve_refund, create_refund_request
+    import backend.config as config
+    from backend.data.refunds import approve_refund, create_refund_request
 
     monkeypatch.setattr(config, "business_data_provider", "mysql")
     path = "/api/admin/business/import"
@@ -157,10 +157,10 @@ def test_import_preserves_the_state_of_an_order_with_approved_refund(admin_clien
 
 def test_tracking_checks_current_ownership_at_event_lookup(admin_client, monkeypatch):
     import asyncio
-    import config
-    from business_services import LocalDatabaseBusinessDataService
-    from data import orders
-    from data.orders import OrderStatus
+    import backend.config as config
+    from backend.business_services import LocalDatabaseBusinessDataService
+    from backend.data import orders
+    from backend.data.orders import OrderStatus
 
     monkeypatch.setattr(config, "business_data_provider", "mysql")
     payload = {

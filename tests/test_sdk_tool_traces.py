@@ -7,17 +7,17 @@ import pytest
 from sqlalchemy import insert, select
 from volcenginesdkarkruntime import AsyncArk
 
-import config
-import main
+import backend.config as config
+import backend.main as main
 from arkitect.core.client import get_client_pool
 from arkitect.types.llm.model import ArkChatRequest, ArkMessage
-from business_services import reset_business_service
-from database import get_engine, init_db, orders, refund_requests, tracking_events
+from backend.business_services import reset_business_service
+from backend.database import get_engine, init_db, orders, refund_requests, tracking_events
 
 
 @pytest.fixture
 def sdk_orders(monkeypatch):
-    monkeypatch.setattr('app.agents.support.mock_mode', False)
+    monkeypatch.setattr('backend.app.agents.support.mock_mode', False)
     monkeypatch.setattr(config, 'mock_mode', False)
     monkeypatch.setattr(config, 'llm_provider', 'volcengine')
     monkeypatch.setattr(config, 'knowledge_provider', 'mysql')

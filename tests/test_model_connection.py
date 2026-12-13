@@ -9,12 +9,12 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-import config
-import main
-from app.agents import support
-import next_question
-import quality_inspection
-import summary
+import backend.config as config
+import backend.main as main
+from backend.app.agents import support
+import backend.next_question as next_question
+import backend.quality_inspection as quality_inspection
+import backend.summary as summary
 
 
 def model_headers(provider="deepseek", key="page-model-secret", model="page-model"):
@@ -41,8 +41,8 @@ def model_client(monkeypatch):
     monkeypatch.setattr(config, "deepseek_model", "server-model")
     monkeypatch.setattr(config, "deepseek_base_url", "https://server-model.invalid/v1")
     monkeypatch.setattr(config, "knowledge_provider", "mysql")
-    monkeypatch.setattr("app.core.auth.api_keys", ["business-secret"])
-    monkeypatch.setattr("app.core.auth.refund_approver_keys", [])
+    monkeypatch.setattr("backend.app.core.auth.api_keys", ["business-secret"])
+    monkeypatch.setattr("backend.app.core.auth.refund_approver_keys", [])
     for module in (support, summary, quality_inspection, next_question):
         monkeypatch.setattr(module, "mock_mode", False)
     with TestClient(main.create_server().app, raise_server_exceptions=False) as client:
@@ -103,7 +103,7 @@ def test_saved_model_settings_are_used_for_real_features(model_client, path, bod
 
 
 def test_page_credentials_override_demo_mode(model_client, monkeypatch):
-    monkeypatch.setattr("app.agents.support.mock_mode", True)
+    monkeypatch.setattr("backend.app.agents.support.mock_mode", True)
     with patch("urllib.request.urlopen", return_value=completion(content="Real provider reply")):
         response = model_client.post("/api/chat", json={"message": "hello"}, headers=model_headers())
     assert response.status_code == 200
@@ -213,7 +213,7 @@ def test_failed_probe_never_reports_success_or_leaks_provider_details(model_clie
         if failure == "wrong_shape":
             return io.BytesIO(b'{"status":"ok"}')
         return completion(content="")
-    with patch("urllib.request.urlopen", side_effect=upstream), patch("llm_provider.log_event") as logs:
+    with patch("urllib.request.urlopen", side_effect=upstream), patch("backend.llm_provider.log_event") as logs:
         response = model_client.post("/api/llm/test", headers=model_headers())
     assert response.status_code == 502, response.text
     assert "detail" in response.json()

@@ -30,7 +30,7 @@ def test_dashboard_scopes_traces_and_ratings(portal):
 
 
 def test_usage_across_model_rounds(monkeypatch):
-    from app.services.traces import Trace
+    from backend.app.services.traces import Trace
 
     monkeypatch.setenv("MODEL_PRICING_JSON", '{"deepseek/demo":{"input":2,"output":6}}')
     trace = Trace("deepseek")

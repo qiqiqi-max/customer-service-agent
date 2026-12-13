@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from arkitect.types.llm.model import ArkMessage
 
-import llm_provider
+import backend.llm_provider as llm_provider
 
 
 class FakeHTTPResponse:
@@ -48,9 +48,9 @@ class TestOpenAICompatibleProvider(unittest.IsolatedAsyncioTestCase):
                 }
             )
 
-        with patch("llm_provider.config.deepseek_api_key", "test-key"):
-            with patch("llm_provider.config.deepseek_base_url", "https://api.example.com/v1"):
-                with patch("llm_provider.config.deepseek_model", "deepseekv4pro"):
+        with patch("backend.llm_provider.config.deepseek_api_key", "test-key"):
+            with patch("backend.llm_provider.config.deepseek_base_url", "https://api.example.com/v1"):
+                with patch("backend.llm_provider.config.deepseek_model", "deepseekv4pro"):
                     with patch("urllib.request.urlopen", fake_urlopen):
                         response = await llm_provider.run_openai_compatible_chat(
                             [ArkMessage(role="user", content="hi")]
@@ -64,7 +64,7 @@ class TestOpenAICompatibleProvider(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.model, "deepseekv4pro")
 
     async def test_run_openai_compatible_chat_requires_api_key(self):
-        with patch("llm_provider.config.deepseek_api_key", ""):
+        with patch("backend.llm_provider.config.deepseek_api_key", ""):
             with self.assertRaisesRegex(ValueError, "DEEPSEEK_API_KEY"):
                 await llm_provider.run_openai_compatible_chat(
                     [ArkMessage(role="user", content="hi")]
@@ -95,13 +95,13 @@ class TestOpenAICompatibleProvider(unittest.IsolatedAsyncioTestCase):
                 }
             )
 
-        with patch("llm_provider.config.llm_provider", "zhipu"):
-            with patch("llm_provider.config.zhipu_api_key", "zhipu-key"):
+        with patch("backend.llm_provider.config.llm_provider", "zhipu"):
+            with patch("backend.llm_provider.config.zhipu_api_key", "zhipu-key"):
                 with patch(
-                    "llm_provider.config.zhipu_base_url",
+                    "backend.llm_provider.config.zhipu_base_url",
                     "https://open.bigmodel.cn/api/paas/v4/",
                 ):
-                    with patch("llm_provider.config.zhipu_model", "glm-5.2"):
+                    with patch("backend.llm_provider.config.zhipu_model", "glm-5.2"):
                         with patch("urllib.request.urlopen", fake_urlopen):
                             response = await llm_provider.run_openai_compatible_chat(
                                 [ArkMessage(role="user", content="你好")]
@@ -181,7 +181,7 @@ class TestOpenAICompatibleProvider(unittest.IsolatedAsyncioTestCase):
             }
         ]
 
-        with patch("llm_provider.config.deepseek_api_key", "test-key"):
+        with patch("backend.llm_provider.config.deepseek_api_key", "test-key"):
             with patch("urllib.request.urlopen", fake_urlopen):
                 response = await llm_provider.run_openai_compatible_chat(
                     [ArkMessage(role="user", content="查订单")],
@@ -229,7 +229,7 @@ class TestOpenAICompatibleProvider(unittest.IsolatedAsyncioTestCase):
 
         tools = [{"type": "function", "function": {"name": "order_check", "parameters": {}}}]
 
-        with patch("llm_provider.config.deepseek_api_key", "test-key"):
+        with patch("backend.llm_provider.config.deepseek_api_key", "test-key"):
             with patch("urllib.request.urlopen", fake_urlopen):
                 items = [
                     item async for item in llm_provider.stream_openai_compatible_chat(

@@ -5,10 +5,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, text
 
-import main
-from app.repositories import reply_jobs as jobs
-from app.repositories import tickets as ticket_store
-from database import get_engine
+import backend.main as main
+from backend.app.repositories import reply_jobs as jobs
+from backend.app.repositories import tickets as ticket_store
+from backend.database import get_engine
 from tests.test_support_tickets import ACCOUNT, configure_ticket_access, wait_for_ticket
 
 
@@ -83,7 +83,7 @@ def test_superseded_and_handoff():
 
 
 def test_retry_deadlines_and_handoff(monkeypatch):
-    from app.workers.ticket_worker import execute
+    from backend.app.workers.ticket_worker import execute
 
     async def timeout(*args):
         raise TimeoutError("secret")
@@ -108,7 +108,7 @@ def test_transient_provider_failures_only():
 
     import httpx
     from volcenginesdkarkruntime._exceptions import ArkAPITimeoutError
-    from app.workers.ticket_worker import retryable
+    from backend.app.workers.ticket_worker import retryable
 
     for code in (401, 403, 429, 503):
         wrapped = RuntimeError("provider error")
@@ -120,7 +120,7 @@ def test_transient_provider_failures_only():
 
 
 def test_final_crash_does_not_trigger_fourth_call(monkeypatch):
-    from app.workers.ticket_worker import execute
+    from backend.app.workers.ticket_worker import execute
 
     async def forbidden(*args):
         pytest.fail("model call limit exceeded")
@@ -139,7 +139,7 @@ def test_final_crash_does_not_trigger_fourth_call(monkeypatch):
 def test_shutdown_leaves_lease_for_next_server(monkeypatch):
     from threading import Event
 
-    from app.workers import ticket_worker
+    from backend.app.workers import ticket_worker
 
     started = Event()
 

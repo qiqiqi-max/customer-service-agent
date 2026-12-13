@@ -6,9 +6,9 @@ from unittest.mock import patch
 import pandas as pd
 from arkitect.types.llm.model import ArkChatRequest, ArkMessage
 
-import mock_agent
-from data import rag
-from mock_agent import (
+import backend.mock_agent as mock_agent
+from backend.data import rag
+from backend.mock_agent import (
     make_mock_chat_response,
     make_mock_quality_response,
     make_mock_summary_response,
@@ -67,7 +67,7 @@ class TestMockFAQSave(unittest.TestCase):
     def test_mock_faq_save_writes_local_file(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             with patch.object(rag, "MOCK_FAQ_DIR", Path(tmp_dir)):
-                with patch("data.rag.config.mock_mode", True):
+                with patch("backend.data.rag.config.mock_mode", True):
                     rag.save_faq(
                         pd.DataFrame(
                             [{"question": "q1", "answer": "a1", "score": 5}]

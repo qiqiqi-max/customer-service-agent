@@ -25,13 +25,10 @@ RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
     && install -d -o app -g app /app/logs
 COPY --from=python-deps /app/.venv ./.venv
-COPY *.py alembic.ini ./
-COPY alembic ./alembic
-COPY app ./app
-COPY data ./data
-COPY tools ./tools
+COPY alembic.ini ./
+COPY backend ./backend
 COPY --from=frontend /frontend/dist ./frontend/dist
 
 USER 10001:10001
 EXPOSE 8080
-CMD ["uvicorn", "production_app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "backend.production_app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]

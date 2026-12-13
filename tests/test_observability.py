@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import observability
+import backend.observability as observability
 
 
 class TestObservability(unittest.TestCase):
@@ -14,7 +14,7 @@ class TestObservability(unittest.TestCase):
     def test_log_event_writes_json_and_filters_secrets(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             observability.reset_observability()
-            with patch("config.log_dir", tmp_dir):
+            with patch("backend.config.log_dir", tmp_dir):
                 observability.log_event(
                     "test.event",
                     api_key="secret-value",

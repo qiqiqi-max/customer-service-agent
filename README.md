@@ -25,10 +25,10 @@
 
 ## Agent 评测、记忆与运营看板
 
-- 在项目根目录运行 `uv run python -m evaluations.run`。默认用隔离数据和模拟模型，覆盖 17 条检索与 6 个 Agent 场景。结果用于回归比较，不代表线上模型质量。
+- 在项目根目录运行 `uv run python -m backend.evaluations.run`。默认用隔离数据和模拟模型，覆盖 17 条检索与 6 个 Agent 场景。结果用于回归比较，不代表线上模型质量。
 - FAQ 结合 BM25、领域概念余弦相似度和倒数排名融合（RRF），按产品型号过滤，不依赖外部向量服务。
 - 回复使用最近 20 条消息及早期对话的有限词表摘要。客户可主动选择简短或详细风格，30 天后失效，可随时清除；失效不等同于立即物理删除。
-- 客户可为已结工单评分。员工看板展示时延、成功率、待处理量和评分。费用只在各轮用量与价格均完整时估算，缺失不代表免费。接口与价格配置见 [API.md](API.md)。
+- 客户可为已结工单评分。员工看板展示时延、成功率、待处理量和评分。费用只在各轮用量与价格均完整时估算，缺失不代表免费。接口与价格配置见 [API.md](docs/API.md)。
 
 ## 界面预览
 
@@ -54,6 +54,8 @@
 - FAQ 沉淀：将问答脱敏后提交候选，在「质检复盘」审核发布后才进入检索。
 - 多模型适配：兼容 DeepSeek、智谱、火山引擎和 OpenAI Compatible API。
 - MySQL 数据层：商品、订单、物流、FAQ、会话和质检数据统一落库，方便用 Navicat 查看。
+
+[本地复现指南](docs/README_LOCAL_REPRO.md) · [API 文档](docs/API.md)
 
 ## 技术栈
 
@@ -85,28 +87,20 @@
 
 ```text
 customer-service-agent/
-├── frontend/                 # React + Vite 工作台
-├── main.py                   # FastAPI 启动和应用组装
-├── app/
-│   ├── api/                  # 工单、会话、模型、质检、退款等 HTTP 路由
-│   ├── agents/               # 客服 Agent 与工单编排
-│   ├── core/                 # 请求鉴权与权限范围
-│   ├── knowledge/            # 检索与排序
-│   ├── providers/            # 模型响应适配
-│   ├── repositories/         # 工单和回复任务读写
-│   ├── schemas/              # HTTP 请求与响应模型
-│   ├── services/             # 跨接口服务和 SSE 事件
-│   └── workers/              # 后台回复调度
-├── llm_provider.py           # 大模型适配层
-├── business_services.py      # 业务数据服务，支持 MySQL/HTTP/兼容模式
-├── agent_tools.py            # Agent 可调用的订单、物流、退款工具
-├── conversation_store.py     # 会话与消息持久化
-├── quality_rules.py          # 本地质检规则
-├── database.py               # SQLAlchemy 表结构和数据库连接
-├── alembic/                  # 数据库迁移脚本
-├── tools/                    # 数据初始化、迁移和业务脚本
-├── docs/                     # 知识库文档和项目截图
-└── tests/                    # 单元测试
+|-- backend/
+|   |-- main.py             # FastAPI API and local entry point
+|   |-- production_app.py   # Container entry point
+|   |-- app/                # Agent, API, services and repositories
+|   |-- data/               # Business data access modules
+|   |-- evaluations/        # Offline regression fixtures
+|   |-- tools/              # Agent tools and data maintenance commands
+|   \`-- alembic/            # Database migration revisions
+|-- frontend/               # React + Vite
+|-- scripts/                # Windows entry points
+|-- docs/
+|-- tests/
+|-- alembic.ini
+\`-- compose.yaml
 ```
 
 ## 核心流程
@@ -128,7 +122,7 @@ CUSTOMER_ACCESS_JSON=[{"account_id":"100000","api_key":"replace-with-random-cust
 
 给 `STAFF_ACCESS_JSON` 中指定的管理员账号加上 `"can_manage":true`，并应用迁移 `0008_managed_staff`。管理员填入个人密钥后可以在「员工与业务管理」创建员工、修改客户权限、停用或启用账号、轮换密钥。普通客服处理授权客户的工单，主管还可以审批退款和审核 FAQ。停用或收回权限后，受影响的工单自动回到人工待办。服务只保存员工密钥的摘要，完整密钥在创建或轮换时显示。通过环境配置的账号在服务端配置文件中维护。
 
-业务数据源为 `mysql` 时，管理员可在同一页面导入商品、订单和物流事件。支持粘贴或上传 JSON，页面内有示例。导入事务会校验订单归属及物流数据的一致性，重复导入相同记录会更新对应数据。 [导入 API 和示例](API.md#staff-administration-and-business-import)
+业务数据源为 `mysql` 时，管理员可在同一页面导入商品、订单和物流事件。支持粘贴或上传 JSON，页面内有示例。导入事务会校验订单归属及物流数据的一致性，重复导入相同记录会更新对应数据。 [导入 API 和示例](docs/API.md#staff-administration-and-business-import)
 
 ### 售后待办与退款进度
 
@@ -158,11 +152,11 @@ CUSTOMER_ACCESS_JSON=[{"account_id":"100000","api_key":"replace-with-random-cust
 
 如果人工拒绝，申请进入 `rejected`，订单保持原状态；如果执行前未完成人工批准，接口会拒绝执行。执行过程出现业务错误时，应保留失败原因并进入人工处理流程。
 
-批准、拒绝和执行退款需要审批人密钥（`REFUND_APPROVER_KEYS`），普通业务密钥（`API_KEYS`）调用这三个接口会返回 403。配置了 `API_KEYS` 但没有配置审批人密钥时，退款操作对所有调用方关闭；两者都为空时视为本地开发，接口不做鉴权，启动时会输出告警日志。详见 [API.md](API.md#refund-approval-flow)。
+批准、拒绝和执行退款需要审批人密钥（`REFUND_APPROVER_KEYS`），普通业务密钥（`API_KEYS`）调用这三个接口会返回 403。配置了 `API_KEYS` 但没有配置审批人密钥时，退款操作对所有调用方关闭；两者都为空时视为本地开发，接口不做鉴权，启动时会输出告警日志。详见 [API.md](docs/API.md#refund-approval-flow)。
 
 后端开启鉴权后，在工作台「配置」页填写 API 密钥；审批人另外填写审批人密钥。两个密钥都只保存在当前标签页的 `sessionStorage` 中，关闭标签页即清除。
 
-多人使用的环境配置 `STAFF_ACCESS_JSON`，为每位客服绑定独立密钥、可访问的客户账号和审核权限。启用后，退款记录会写入实际客服 ID。详见 [客服身份和授权](API.md#staff-access)。
+多人使用的环境配置 `STAFF_ACCESS_JSON`，为每位客服绑定独立密钥、可访问的客户账号和审核权限。启用后，退款记录会写入实际客服 ID。详见 [客服身份和授权](docs/API.md#staff-access)。
 
 ## MySQL 与 Dify 分工
 
@@ -242,7 +236,7 @@ BUSINESS_DATA_PROVIDER=mysql
 ### 5. 启动工作台
 
 ```powershell
-.\start_workbench.ps1
+.\scripts\start_workbench.ps1
 ```
 
 启动脚本会执行数据库迁移。正式模式的空数据库需要导入实际商品和业务数据；新账号查询订单会返回空列表。
@@ -250,13 +244,13 @@ BUSINESS_DATA_PROVIDER=mysql
 只有 `MOCK_MODE=True` 或 `BUSINESS_DATA_PROVIDER=mock` 才自动生成演示数据，请使用专门的演示数据库。也可以在演示数据库中显式初始化样例数据：
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.seed_mysql_data
+.\.venv\Scripts\python.exe -m backend.tools.seed_mysql_data
 ```
 
 需要重置基础数据时，可以手动执行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.seed_mysql_data --reset
+.\.venv\Scripts\python.exe -m backend.tools.seed_mysql_data --reset
 ```
 
 前端工作台：
@@ -286,7 +280,7 @@ http://127.0.0.1:8090/ready
 - `POST /api/refunds/{refund_id}/reject`：人工拒绝退款申请。
 - `POST /api/refunds/{refund_id}/execute`：执行已批准的退款。
 
-更多接口说明见 [API.md](API.md)。
+更多接口说明见 [API.md](docs/API.md)。
 
 ## 知识库文件
 
@@ -295,7 +289,7 @@ http://127.0.0.1:8090/ready
 - [docs/dify_product_service_knowledge.md](docs/dify_product_service_knowledge.md)
 - [docs/dify_faq_knowledge.md](docs/dify_faq_knowledge.md)
 
-Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `account_id`，公共资料设置 `visibility=public` 并移除 `account_id` 字段。工作台审核通过的 FAQ 存在 MySQL，启用 Dify 时同样会按客户账号参与检索。旧文档只有正文或文件名中的账号信息时不会被当作归属证明，需要先补齐元数据。若商品和 FAQ 共用一个 Dataset，所有文档都遵守这一规则；独立商品 Dataset 可继续存放未标记的公共商品资料。详见 [API.md](API.md#dify-document-ownership)。
+Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `account_id`，公共资料设置 `visibility=public` 并移除 `account_id` 字段。工作台审核通过的 FAQ 存在 MySQL，启用 Dify 时同样会按客户账号参与检索。旧文档只有正文或文件名中的账号信息时不会被当作归属证明，需要先补齐元数据。若商品和 FAQ 共用一个 Dataset，所有文档都遵守这一规则；独立商品 Dataset 可继续存放未标记的公共商品资料。详见 [API.md](docs/API.md#dify-document-ownership)。
 
 ## 测试
 

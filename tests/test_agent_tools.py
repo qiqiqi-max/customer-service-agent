@@ -1,8 +1,8 @@
 import unittest
 from uuid import uuid4
 
-from business_services import reset_business_service
-from agent_tools import build_openai_tools, build_tool_executor
+from backend.business_services import reset_business_service
+from backend.agent_tools import build_openai_tools, build_tool_executor
 from tests.fixtures import seed_demo_account
 
 

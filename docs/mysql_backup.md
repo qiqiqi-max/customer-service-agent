@@ -8,7 +8,7 @@
 
 ```bash
 install -d -m 0700 output/mysql-backups
-python -m tools.mysql_backup --compose --env-file .env.production backup --database customer_service --output output/mysql-backups/customer_service-2026-12-06.sql
+python -m backend.tools.mysql_backup --compose --env-file .env.production backup --database customer_service --output output/mysql-backups/customer_service-2026-12-06.sql
 ```
 
 按部署实际的 `MYSQL_DATABASE` 选择库名。输出目录必须已存在，并支持同目录硬链接，例如本地 NTFS 或常见 Linux 文件系统。只有完整备份通过写入并同步到磁盘后，工具才以指定名称发布它。指定已存在的路径会失败，原文件保持完整。备份包含应用数据，请存放在受限目录，并通过受控渠道保存和传输。
@@ -21,7 +21,7 @@ python -m tools.mysql_backup --compose --env-file .env.production backup --datab
 
 ```bash
 docker compose --env-file .env.production.recovery --project-name csa-restore up -d --wait db
-python -m tools.mysql_backup --compose --env-file .env.production.recovery --project-name csa-restore restore --database customer_service_restore --input output/mysql-backups/customer_service-2026-12-06.sql
+python -m backend.tools.mysql_backup --compose --env-file .env.production.recovery --project-name csa-restore restore --database customer_service_restore --input output/mysql-backups/customer_service-2026-12-06.sql
 ```
 
 执行带有明确目标库和输入文件的 `restore` 命令即确认导入。目标必须已存在，没有表、视图、例程或事件，并由当前账号直接持有库级元数据权限。恢复工具在导入连接内检查库是否为空，并使用 MySQL 会话锁防止两个该工具的恢复任务同时操作同一目标。恢复期间让其他客户端保持断开，避免产生并发写入。
@@ -38,7 +38,7 @@ Linux 示例从使用仅授予应用库所需权限的专用账号进行备份�
 export CSA_MYSQL_HOST=127.0.0.1 CSA_MYSQL_PORT=13397 CSA_MYSQL_USER=customer_service_backup
 read -rs -p 'Backup MySQL password: ' CSA_MYSQL_PASSWORD
 export CSA_MYSQL_PASSWORD
-python -m tools.mysql_backup backup --database customer_service --output output/mysql-backups/customer_service-2026-12-06.sql
+python -m backend.tools.mysql_backup backup --database customer_service --output output/mysql-backups/customer_service-2026-12-06.sql
 unset CSA_MYSQL_PASSWORD
 ```
 
@@ -49,7 +49,7 @@ $env:CSA_MYSQL_HOST = '127.0.0.1'
 $env:CSA_MYSQL_PORT = '13398'
 $env:CSA_MYSQL_USER = 'customer_service_restore'
 $env:CSA_MYSQL_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'Restore MySQL password' -AsSecureString)).Password
-python -m tools.mysql_backup restore --database customer_service_restore --input output/mysql-backups/customer_service-2026-12-06.sql
+python -m backend.tools.mysql_backup restore --database customer_service_restore --input output/mysql-backups/customer_service-2026-12-06.sql
 Remove-Item Env:CSA_MYSQL_PASSWORD
 ```
 

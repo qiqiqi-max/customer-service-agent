@@ -7,7 +7,7 @@ from time import monotonic, sleep
 import pytest
 from fastapi.testclient import TestClient
 
-import main
+import backend.main as main
 
 
 CUSTOMER = {"X-Customer-Key": "test-customer-a-key"}
@@ -29,7 +29,7 @@ def configure_ticket_access(monkeypatch):
         {"id": "support-teammate", "api_key": TEAMMATE["X-API-Key"], "accounts": [ACCOUNT]},
         {"id": "support-outsider", "api_key": OUTSIDER["X-API-Key"], "accounts": [OTHER_ACCOUNT]},
     ]))
-    monkeypatch.setattr("app.agents.support.mock_mode", True)
+    monkeypatch.setattr("backend.app.agents.support.mock_mode", True)
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ def test_customer_and_staff_scope_and_legacy_entrypoints(portal):
 
 
 def test_customer_can_link_only_their_own_order(portal, monkeypatch):
-    from data.orders import get_all_orders
+    from backend.data.orders import get_all_orders
     from tests.fixtures import seed_demo_account
 
     account_orders = asyncio.run(get_all_orders(ACCOUNT))
@@ -146,7 +146,7 @@ def test_customer_can_link_only_their_own_order(portal, monkeypatch):
 
 
 def test_an_unrelated_upstream_order_cannot_be_linked(portal, monkeypatch):
-    from app.api import tickets as ticket_api
+    from backend.app.api import tickets as ticket_api
 
     class DifferentOrderService:
         async def get_order(self, account_id, order_id):

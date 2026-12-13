@@ -4,9 +4,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-import config
-import main
-from database import get_engine, migrate_database
+import backend.config as config
+import backend.main as main
+from backend.database import get_engine, migrate_database
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def test_production_readiness_and_cors_do_not_expose_private_configuration(produ
     def unavailable(*args, **kwargs):
         raise RuntimeError("private database details")
 
-    from app.api import health
+    from backend.app.api import health
 
     monkeypatch.setattr(health, "check_database", unavailable)
     with TestClient(main.create_server().app) as client:
@@ -70,8 +70,8 @@ def test_production_readiness_and_cors_do_not_expose_private_configuration(produ
 
 def test_production_never_initializes_an_unmigrated_schema(production_settings, monkeypatch, tmp_path):
     from sqlalchemy import inspect
-    from database import init_db
-    from production_app import check_migration_head
+    from backend.database import init_db
+    from backend.production_app import check_migration_head
 
     monkeypatch.setattr(config, "database_url", f"sqlite:///{tmp_path.as_posix()}/empty.sqlite3")
     init_db()
@@ -86,7 +86,7 @@ def test_production_never_initializes_an_unmigrated_schema(production_settings, 
 
 
 def test_dedicated_production_factory_requires_the_production_profile(monkeypatch):
-    from production_app import create_app
+    from backend.production_app import create_app
 
     monkeypatch.setenv("APP_ENV", "development")
     with pytest.raises(ValueError, match="APP_ENV"):

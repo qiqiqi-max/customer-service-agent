@@ -14,14 +14,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
-import config
-import main
+import backend.config as config
+import backend.main as main
 from tests.test_after_sales_api import linked_ticket
 from tests.test_support_tickets import ACCOUNT, AGENT, TEAMMATE, configure_ticket_access, create_ticket
-from conversation_store import ensure_conversation
-from data.orders import get_all_orders
-from data.refunds import RefundError, approve_refund, create_refund_request, execute_refund
-from database import dispose_engines
+from backend.conversation_store import ensure_conversation
+from backend.data.orders import get_all_orders
+from backend.data.refunds import RefundError, approve_refund, create_refund_request, execute_refund
+from backend.database import dispose_engines
 from tests.fixtures import seed_demo_account
 
 
@@ -35,7 +35,7 @@ def mysql():
         pytest.fail("TEST_MYSQL_URL must identify the dedicated MySQL csa_test database.")
     engine = create_engine(parsed)
     migrations = AlembicConfig()
-    migrations.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+    migrations.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "backend" / "alembic"))
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setattr(config, "database_url", url)
         monkeypatch.setattr(config, "mock_mode", False)
@@ -142,7 +142,7 @@ def test_mysql_concurrent_staff_claims_have_one_winner(mysql, monkeypatch):
 
 
 def test_mysql_two_tickets_link_one_active_refund(mysql, monkeypatch):
-    from app.repositories.tickets import create_ticket as persist_ticket
+    from backend.app.repositories.tickets import create_ticket as persist_ticket
 
     engine, _ = mysql
     configure_ticket_access(monkeypatch)
@@ -168,7 +168,7 @@ def test_mysql_two_tickets_link_one_active_refund(mysql, monkeypatch):
 
 
 def test_mysql_production_factory_serves_current_schema_with_scoped_access(mysql, monkeypatch):
-    from production_app import create_app
+    from backend.production_app import create_app
 
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("STAFF_ACCESS_JSON", json.dumps([{

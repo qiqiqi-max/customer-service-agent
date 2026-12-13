@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 from arkitect.types.llm.model import ArkMessage
 
-import config
-from data import rag
+import backend.config as config
+from backend.data import rag
 
 
 class JsonResponse:
@@ -153,7 +153,7 @@ def test_metadata_assignment_failure_does_not_report_faq_save_success():
             return JsonResponse({"document": {"id": "saved-doc"}})
         raise urllib.error.HTTPError(request.full_url, 503, "unavailable", {}, io.BytesIO(b""))
     with patch("urllib.request.urlopen", side_effect=urlopen), \
-            patch("data.rag._save_mysql_faq") as local_save:
+            patch("backend.data.rag._save_mysql_faq") as local_save:
         with pytest.raises(urllib.error.HTTPError):
             rag.save_faq(pd.DataFrame([{"question": "q", "answer": "a", "score": 5}]), "account_a")
     local_save.assert_not_called()

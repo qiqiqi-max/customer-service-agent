@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from volcenginesdkarkruntime import AsyncArk
 
-import main
+import backend.main as main
 
 
 @pytest.fixture

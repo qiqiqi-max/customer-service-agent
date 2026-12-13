@@ -5,15 +5,15 @@ from unittest.mock import patch
 
 from arkitect.types.llm.model import ArkChatRequest, ArkMessage, BotUsage, ActionDetail, ToolDetail
 
-import conversation_store
-from llm_provider import _make_response
+import backend.conversation_store as conversation_store
+from backend.llm_provider import _make_response
 
 
 class TestConversationStore(unittest.TestCase):
     def test_record_and_read_conversation(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = str(Path(tmp_dir) / "conversations.sqlite3")
-            with patch("conversation_store.config.conversation_db_path", db_path):
+            with patch("backend.conversation_store.config.conversation_db_path", db_path):
                 conversation_id = conversation_store.ensure_conversation(
                     None,
                     "100000",
@@ -87,7 +87,7 @@ class TestConversationStore(unittest.TestCase):
     def test_conversation_access_is_scoped_to_account(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = str(Path(tmp_dir) / "conversations.sqlite3")
-            with patch("conversation_store.config.conversation_db_path", db_path):
+            with patch("backend.conversation_store.config.conversation_db_path", db_path):
                 conversation_id = conversation_store.ensure_conversation(
                     "conv_shared",
                     "account_a",

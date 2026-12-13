@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 
 from arkitect.types.llm.model import ArkMessage
 import pandas as pd
-from data.rag import retrieval_knowledge, save_faq
+from backend.data.rag import retrieval_knowledge, save_faq
 from tos.exceptions import TosServerError
 
 
@@ -49,13 +49,13 @@ class TestSaveFAQ(unittest.TestCase):
         self.mock_viking_service.get_collection.return_value = self.mock_collection
 
         # Apply patches
-        self.tos_patcher = patch("data.rag.tos_client", self.mock_tos)
+        self.tos_patcher = patch("backend.data.rag.tos_client", self.mock_tos)
         self.viking_patcher = patch(
-            "data.rag.viking_knowledgebase_service", self.mock_viking_service
+            "backend.data.rag.viking_knowledgebase_service", self.mock_viking_service
         )
-        self.bucket_patcher = patch("data.rag.config.bucket_name", "customer-support-faqs")
+        self.bucket_patcher = patch("backend.data.rag.config.bucket_name", "customer-support-faqs")
         self.collection_patcher = patch(
-            "data.rag.config.faq_collection_name", "faq_collection"
+            "backend.data.rag.config.faq_collection_name", "faq_collection"
         )
         self.tos_patcher.start()
         self.viking_patcher.start()
@@ -139,7 +139,7 @@ class TestSaveFAQ(unittest.TestCase):
         )
 
     def test_save_faq_requires_bucket_config(self):
-        with patch("data.rag.config.bucket_name", ""):
+        with patch("backend.data.rag.config.bucket_name", ""):
             with self.assertRaisesRegex(ValueError, "BUCKET_NAME"):
                 save_faq(
                     pd.DataFrame(
@@ -177,11 +177,11 @@ class TestDifyKnowledge(unittest.TestCase):
                 }
             )
 
-        with patch("data.rag.config.knowledge_provider", "dify"):
-            with patch("data.rag.config.dify_api_key", "dify-key"):
-                with patch("data.rag.config.dify_base_url", "https://api.dify.ai/v1"):
-                    with patch("data.rag.config.dify_dataset_id", "product-ds"):
-                        with patch("data.rag.config.dify_faq_dataset_id", "faq-ds"):
+        with patch("backend.data.rag.config.knowledge_provider", "dify"):
+            with patch("backend.data.rag.config.dify_api_key", "dify-key"):
+                with patch("backend.data.rag.config.dify_base_url", "https://api.dify.ai/v1"):
+                    with patch("backend.data.rag.config.dify_dataset_id", "product-ds"):
+                        with patch("backend.data.rag.config.dify_faq_dataset_id", "faq-ds"):
                             with patch("urllib.request.urlopen", fake_urlopen):
                                 prompt, action = retrieval_knowledge(
                                     [ArkMessage(role="user", content="怎么安装？")],
@@ -213,10 +213,10 @@ class TestDifyKnowledge(unittest.TestCase):
             captured["body"] = json.loads(request.data.decode("utf-8"))
             return FakeHTTPResponse({"document": {"id": "doc-1"}})
 
-        with patch("data.rag.config.knowledge_provider", "dify"):
-            with patch("data.rag.config.dify_api_key", "dify-key"):
-                with patch("data.rag.config.dify_faq_dataset_id", "faq-ds"):
-                    with patch("data.rag.config.dify_base_url", "https://api.dify.ai/v1"):
+        with patch("backend.data.rag.config.knowledge_provider", "dify"):
+            with patch("backend.data.rag.config.dify_api_key", "dify-key"):
+                with patch("backend.data.rag.config.dify_faq_dataset_id", "faq-ds"):
+                    with patch("backend.data.rag.config.dify_base_url", "https://api.dify.ai/v1"):
                         with patch("urllib.request.urlopen", fake_urlopen):
                             save_faq(
                                 pd.DataFrame(
@@ -237,10 +237,10 @@ class TestDifyKnowledge(unittest.TestCase):
         def fake_urlopen(request, timeout):
             return FakeHTTPResponse({"records": []})
 
-        with patch("data.rag.config.knowledge_provider", "dify"):
-            with patch("data.rag.config.dify_api_key", "dify-key"):
-                with patch("data.rag.config.dify_dataset_id", "product-ds"):
-                    with patch("data.rag.config.dify_faq_dataset_id", "faq-ds"):
+        with patch("backend.data.rag.config.knowledge_provider", "dify"):
+            with patch("backend.data.rag.config.dify_api_key", "dify-key"):
+                with patch("backend.data.rag.config.dify_dataset_id", "product-ds"):
+                    with patch("backend.data.rag.config.dify_faq_dataset_id", "faq-ds"):
                         with patch("urllib.request.urlopen", fake_urlopen):
                             prompt, action = retrieval_knowledge(
                                 [ArkMessage(role="user", content="有没有保修？")],

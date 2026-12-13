@@ -5,9 +5,9 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import insert, select
 
-from business_import import BusinessImport, BusinessImportConflict, import_business_data
-from data.orders import OrderStatus
-from database import get_engine, orders, products, tracking_events
+from backend.business_import import BusinessImport, BusinessImportConflict, import_business_data
+from backend.data.orders import OrderStatus
+from backend.database import get_engine, orders, products, tracking_events
 
 
 def _batch(**data):

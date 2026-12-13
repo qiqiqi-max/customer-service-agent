@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-import config
-from database import dispose_engines, get_engine, init_db
-from seed_data import ensure_seed_data
+import backend.config as config
+from backend.database import dispose_engines, get_engine, init_db
+from backend.seed_data import ensure_seed_data
 
 
 @pytest.fixture(scope="session", autouse=True)

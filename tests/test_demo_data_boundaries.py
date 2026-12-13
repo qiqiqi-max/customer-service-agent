@@ -3,14 +3,14 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-import config
-from business_services import get_business_service, reset_business_service
-from data import orders as order_data
-from database import (
+import backend.config as config
+from backend.business_services import get_business_service, reset_business_service
+from backend.data import orders as order_data
+from backend.database import (
     dispose_engines, faq_documents, get_engine, init_db,
     orders, products, tracking_events,
 )
-from tools.seed_mysql_data import seed
+from backend.tools.seed_mysql_data import seed
 
 
 @pytest.fixture

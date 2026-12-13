@@ -30,7 +30,7 @@ def main() -> None:
         ]),
     )
 
-    import main as application
+    import backend.main as application
 
     if build := os.environ.get("TICKET_E2E_BUILD_DIR"):
         application.FRONTEND_DIST_DIR = Path(build).resolve()

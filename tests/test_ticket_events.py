@@ -28,7 +28,7 @@ def test_ticket_windows_are_ordered_private_and_compatible(portal):
 
 
 def test_event_replay_scope_and_status(portal):
-    from app.services.ticket_events import read_events, head, stream_events
+    from backend.app.services.ticket_events import read_events, head, stream_events
 
     cursor = head()
     tid = create_ticket(portal)["id"]

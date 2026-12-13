@@ -7,8 +7,8 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-import main
-from data.refunds import create_refund_request
+import backend.main as main
+from backend.data.refunds import create_refund_request
 from tests.fixtures import seed_demo_account
 
 
@@ -20,9 +20,9 @@ def staff_client(monkeypatch):
          "can_approve_refunds": True, "can_review_faq": True},
     ])
     monkeypatch.setenv("STAFF_ACCESS_JSON", config)
-    monkeypatch.setattr("app.core.auth.api_keys", ["old-business-key"])
-    monkeypatch.setattr("app.core.auth.refund_approver_keys", ["old-approver-key"])
-    monkeypatch.setattr("app.agents.support.mock_mode", True)
+    monkeypatch.setattr("backend.app.core.auth.api_keys", ["old-business-key"])
+    monkeypatch.setattr("backend.app.core.auth.refund_approver_keys", ["old-approver-key"])
+    monkeypatch.setattr("backend.app.agents.support.mock_mode", True)
     with TestClient(main.create_server().app) as client:
         yield client
 
@@ -70,7 +70,7 @@ def test_staff_key_allows_assigned_customer_and_disables_shared_credentials(staf
 
 
 def test_refund_actions_check_scope_and_record_staff_identity(staff_client):
-    from data.orders import get_all_orders
+    from backend.data.orders import get_all_orders
 
     account = "staff-customer"
     seed_demo_account(account)
@@ -95,7 +95,7 @@ def test_staff_credentials_are_not_forwarded_to_models(staff_client, monkeypatch
         provider_headers.append(dict(get_headers()))
         return main._text_response(None, "mock-model", "ok", None, "mock-conversation")
 
-    monkeypatch.setattr("app.api.chat._run_non_stream_chat", model_response)
+    monkeypatch.setattr("backend.app.api.chat._run_non_stream_chat", model_response)
     body = {"message": "hello", "account_id": "staff-customer"}
     assert staff_client.post("/api/chat", headers={"Authorization": "Bearer agent-key"}, json=body).status_code == 200
     assert staff_client.post("/api/chat", headers={
@@ -108,7 +108,7 @@ def test_staff_credentials_are_not_forwarded_to_models(staff_client, monkeypatch
 
 def test_invalid_staff_configuration_fails_startup_without_disclosing_secrets():
     env = {**os.environ, "STAFF_ACCESS_JSON": '[{"id":"agent","api_key":"SENSITIVE_TEST"}]'}
-    result = subprocess.run([sys.executable, "-c", "import main; main.create_server()"],
+    result = subprocess.run([sys.executable, "-c", "from backend import main; main.create_server()"],
                             env=env, text=True, capture_output=True, timeout=30)
     assert result.returncode != 0
     assert "STAFF_ACCESS_JSON" in result.stderr

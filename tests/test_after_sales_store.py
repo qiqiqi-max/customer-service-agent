@@ -10,12 +10,12 @@ from alembic.config import Config as AlembicConfig
 from sqlalchemy import func, insert, inspect, select, update
 from sqlalchemy.exc import IntegrityError
 
-import config
-from after_sales_store import get_ticket_refund, list_refund_work, request_ticket_refund, review_refund_failure
-from data.refunds import RefundError, approve_refund, create_refund_request, execute_refund, get_refund_request, reject_refund
-from database import get_engine, orders, refund_requests
-from staff_directory import create_staff, update_staff
-from app.repositories.tickets import TicketConflict, TicketNotFound, claim_ticket, close_ticket, create_ticket
+import backend.config as config
+from backend.after_sales_store import get_ticket_refund, list_refund_work, request_ticket_refund, review_refund_failure
+from backend.data.refunds import RefundError, approve_refund, create_refund_request, execute_refund, get_refund_request, reject_refund
+from backend.database import get_engine, orders, refund_requests
+from backend.staff_directory import create_staff, update_staff
+from backend.app.repositories.tickets import TicketConflict, TicketNotFound, claim_ticket, close_ticket, create_ticket
 
 
 def _order(account):
@@ -228,7 +228,7 @@ def test_review_is_scoped_idempotent_and_keeps_failure_terminal():
 def test_migration_preserves_previous_refund_rows_and_upgrades_again(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "database_url", f"sqlite:///{(tmp_path / 'migration.sqlite3').as_posix()}")
     migrations = AlembicConfig()
-    migrations.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+    migrations.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "backend" / "alembic"))
     command.upgrade(migrations, "head")
     command.downgrade(migrations, "0008_managed_staff")
     with get_engine().begin() as conn:

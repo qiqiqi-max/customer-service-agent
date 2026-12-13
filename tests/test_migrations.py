@@ -18,8 +18,8 @@ class TestMigrations(unittest.TestCase):
             db_path = str(Path(tmp_dir) / "migrations.sqlite3")
             # No ini file: env.py would otherwise run fileConfig and disable app loggers.
             alembic_config = AlembicConfig()
-            alembic_config.set_main_option("script_location", str(ROOT / "alembic"))
-            with patch("config.database_url", ""), patch("config.conversation_db_path", db_path):
+            alembic_config.set_main_option("script_location", str(ROOT / "backend" / "alembic"))
+            with patch("backend.config.database_url", ""), patch("backend.config.conversation_db_path", db_path):
                 command.upgrade(alembic_config, "head")
                 head_columns = self._columns(db_path, "refund_requests")
                 self.assertTrue(FAQ_REVIEW_COLUMNS <= self._columns(db_path, "faq_candidates"))
@@ -47,8 +47,8 @@ class TestMigrations(unittest.TestCase):
             with self.subTest(head=head), tempfile.TemporaryDirectory() as tmp:
                 path = str(Path(tmp) / "merge.sqlite3")
                 cfg = AlembicConfig()
-                cfg.set_main_option("script_location", str(ROOT / "alembic"))
-                with patch("config.database_url", ""), patch("config.conversation_db_path", path):
+                cfg.set_main_option("script_location", str(ROOT / "backend" / "alembic"))
+                with patch("backend.config.database_url", ""), patch("backend.config.conversation_db_path", path):
                     command.upgrade(cfg, head)
                     engine = create_engine(f"sqlite:///{Path(path).as_posix()}")
                     try:
@@ -67,21 +67,21 @@ class TestMigrations(unittest.TestCase):
                         engine.dispose()
 
     def test_server_migration_preserves_event_logging(self):
-        import database
-        from observability import logger
+        import backend.database as database
+        from backend.observability import logger
 
-        with tempfile.TemporaryDirectory() as tmp, patch("config.database_url", ""), patch(
-            "config.conversation_db_path", str(Path(tmp) / "startup.sqlite3")
+        with tempfile.TemporaryDirectory() as tmp, patch("backend.config.database_url", ""), patch(
+            "backend.config.conversation_db_path", str(Path(tmp) / "startup.sqlite3")
         ), patch.object(logger, "disabled", False):
             database.migrate_database()
             self.assertFalse(logger.disabled)
 
     def test_unanswered_legacy_tickets_go_to_staff(self):
         cfg = AlembicConfig()
-        cfg.set_main_option("script_location", str(ROOT / "alembic"))
+        cfg.set_main_option("script_location", str(ROOT / "backend" / "alembic"))
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "upgrade.sqlite3")
-            with patch("config.database_url", ""), patch("config.conversation_db_path", path):
+            with patch("backend.config.database_url", ""), patch("backend.config.conversation_db_path", path):
                 command.upgrade(cfg, "head")
                 command.downgrade(cfg, "0007_support_tickets")
                 engine = create_engine(f"sqlite:///{path}")

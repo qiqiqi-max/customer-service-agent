@@ -1,6 +1,6 @@
 import unittest
 
-from quality_rules import inspect_quality_text
+from backend.quality_rules import inspect_quality_text
 
 
 class TestQualityRules(unittest.TestCase):

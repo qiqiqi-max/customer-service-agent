@@ -5,10 +5,10 @@ from arkitect.types.llm.model import ArkMessage
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-import config
-import main
-from data import rag
-from database import faq_documents, get_engine
+import backend.config as config
+import backend.main as main
+from backend.data import rag
+from backend.database import faq_documents, get_engine
 
 
 ACCOUNT = "faq-evaluation"
