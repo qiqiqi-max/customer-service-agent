@@ -5,19 +5,21 @@
 ![React](https://img.shields.io/badge/React%20%2B%20Vite-Workbench-3b82f6?style=flat-square&logo=react&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL-Persistence-4479A1?style=flat-square&logo=mysql&logoColor=white)
 
-面向电商售后场景的智能客服 Agent 工作台。项目把接待对话、知识库检索、订单/物流工具、退款审批、会话留痕、质检复盘和 FAQ 沉淀放在同一套流程里，解决客服回复依赖人工查询、操作不可追溯以及高风险售后缺少审核的问题。
+面向电商的智能客服工作台，支持知识库问答、订单与物流查询、人工工单、退款审批、会话质检和 FAQ 审核。
 
-当前版本已经从早期演示页升级为工作台结构：左侧管理场景、能力开关和最近会话，中间处理客服会话，右侧通过上下文面板切换客户概况、商品货架、工具轨迹和业务结果。业务数据默认走 MySQL，Dify 可作为外部知识库来源，模型层支持 DeepSeek、智谱、火山引擎和 OpenAI Compatible 接口。退款由 Agent 发起申请，人工确认后才允许执行。
+默认分支 `main` 提供客户门户和员工工作台，支持员工权限管理、商品／订单／物流数据导入，以及工单认领、回复与结单。退款由人工审批后执行，客户可在原会话查看进度。项目使用 FastAPI、React 与 MySQL，提供 [Docker Compose 部署手册](docs/production_delivery.md)。
 
-## 项目截图
+## 界面预览
 
-### 桌面端
+以下两张截图来自 [`feat/customer-support-tickets` 界面预览分支](https://github.com/qiqiqi-max/customer-service-agent/tree/feat/customer-support-tickets)，使用模拟数据。预览中的新版布局和运营看板未合入默认分支。
 
-![客服工作台桌面端](docs/images/workbench-desktop.png)
+### 桌面端 · 客户接待
 
-### 移动端
+<img src="docs/images/workbench-desktop.png" alt="桌面接待工作台：左侧会话列表、中间客户消息、右侧工作面板" width="1000">
 
-![客服工作台移动端](docs/images/workbench-mobile.png)
+### 移动端 · 运营看板
+
+<img src="docs/images/workbench-mobile.png" alt="移动运营看板：工单指标、客户评分和每日会话趋势" width="320">
 
 ## 项目能力
 
