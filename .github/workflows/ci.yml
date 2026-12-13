@@ -197,7 +197,8 @@ jobs:
                   with urlopen("http://127.0.0.1:18091/ready", timeout=2) as response:
                       assert json.load(response)["checks"]["conversation_store"] is True
                   break
-              except URLError:
+              except (URLError, ConnectionError, TimeoutError):
+                  # Docker can publish the port before the application is accepting requests.
                   time.sleep(1)
           else:
               raise SystemExit("Recovered app did not become ready")
