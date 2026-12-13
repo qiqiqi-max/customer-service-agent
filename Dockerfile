@@ -15,6 +15,8 @@ ENV UV_PYTHON_DOWNLOADS=never
 RUN uv sync --locked --no-dev --no-install-project --python /usr/local/bin/python
 
 FROM python:3.10-slim-bookworm AS runtime
+ARG APP_REVISION=unknown
+LABEL org.opencontainers.image.revision=$APP_REVISION
 WORKDIR /app
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \

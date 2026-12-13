@@ -1,6 +1,9 @@
 x-app-image: &app-image
-  image: ${COMPOSE_PROJECT_NAME:-customer-service-agent}-app:local
-  build: .
+  image: ${APP_IMAGE:-${COMPOSE_PROJECT_NAME:-customer-service-agent}-app:local}
+  build:
+    context: .
+    args:
+      APP_REVISION: ${APP_REVISION:-unknown}
 
 services:
   db:

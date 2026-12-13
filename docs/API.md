@@ -527,6 +527,8 @@ Use the customer credential (`X-Customer-Key`) for these endpoints.
 
 Set `MODEL_PRICING_JSON` by provider/model, e.g. `{"deepseek/demo":{"input":2,"output":6}}` (illustrative CNY per million tokens, not a quoted rate). Estimated cost requires usage and prices for every model round. Missing cost is not zero.
 
+The account-scoped `reply_queue` includes `active`, `oldest_ready_seconds` (null when none is due), and rolling `failed_last_hour`, plus alert codes and thresholds. It has no ticket ID, customer ID, message content, or provider exception details. The selected dashboard date range does not change these current queue signals.
+
 ### Save FAQ
 
 ```http

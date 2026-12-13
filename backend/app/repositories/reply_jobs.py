@@ -125,13 +125,14 @@ def _transition(conn, item, status, error=None, delay=0):
 
 
 def finish(item, response=None, error=None, retryable=False):
+    has_reply = bool(response and response.choices and (response.choices[0].message.content or "").strip())
     with write_transaction() as conn:
         if not _context(conn, item):
             return
         if retryable and item.attempts < MAX_ATTEMPTS:
             _transition(conn, item, "retry", error, RETRY_DELAYS[item.attempts - 1])
             return
-        if response and response.choices and (response.choices[0].message.content or "").strip():
+        if has_reply:
             append_agent_response(conn, item.ticket_id, response, "agent")
             _transition(conn, item, "completed")
         else:
@@ -141,3 +142,6 @@ def finish(item, response=None, error=None, retryable=False):
             _transition(conn, item, "failed", error or "EmptyReply")
         conn.execute(update(conversations).where(conversations.c.id == item.ticket_id).values(updated_at=now()))
         publish(conn, item.ticket_id)
+    if not has_reply:
+        log_event("ticket.reply.handoff_required", level="warning", reason="agent_unavailable",
+                  attempts=item.attempts, error_type=error or "EmptyReply")

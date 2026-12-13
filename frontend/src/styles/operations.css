@@ -37,3 +37,5 @@
   .ops-cards .panel { padding: 12px; }
   .ops-cards strong { font-size: 21px; }
 }
+
+.ops-alerts { margin: 0; padding: 10px 16px 10px 36px; color: var(--warning); background: var(--warning-soft); }

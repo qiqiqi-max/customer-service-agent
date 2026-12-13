@@ -8,9 +8,11 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import Integer, case, cast, func, select
 
 from backend.database import (account_id_matches, agent_runs as runs, conversations as chats,
-                      get_engine, init_db, support_tickets as tickets, ticket_ratings as ratings)
+                      get_engine, init_db, support_tickets as tickets, ticket_ratings as ratings, ticket_reply_jobs as jobs)
 
 SHANGHAI = timezone(timedelta(hours=8))
+QUEUE_WAIT_WARN_SECONDS = 60
+FAILED_REPLY_WARN_PER_HOUR = 3
 
 
 def count_if(condition):
@@ -19,7 +21,8 @@ def count_if(condition):
 
 def overview(account_id, days):
     init_db()
-    today = datetime.fromtimestamp(time.time(), SHANGHAI).replace(hour=0, minute=0, second=0, microsecond=0)
+    stamp = int(time.time())
+    today = datetime.fromtimestamp(stamp, SHANGHAI).replace(hour=0, minute=0, second=0, microsecond=0)
     first = today - timedelta(days=days - 1)
     since = int(first.timestamp())
     scope = account_id_matches(chats.c.account_id, account_id)
@@ -57,6 +60,27 @@ def overview(account_id, days):
                 run_scope, column.is_not(None)
             ).order_by(column).offset(math.ceil(total * 0.95) - 1).limit(1))
 
+        queue = conn.execute(select(
+            count_if(jobs.c.status.in_(("pending", "retry", "running"))).label("active"),
+            func.min(case((jobs.c.status.in_(("pending", "retry")) & (jobs.c.available_at <= stamp),
+                           jobs.c.available_at))).label("oldest_ready_at"),
+            count_if((jobs.c.status == "failed") & (jobs.c.updated_at >= stamp - 3600)).label("failed_last_hour"),
+        ).select_from(jobs.join(chats, jobs.c.conversation_id == chats.c.id)).where(scope, (
+            jobs.c.status.in_(("pending", "retry", "running"))
+            | ((jobs.c.status == "failed") & (jobs.c.updated_at >= stamp - 3600))
+        ))).mappings().one()
+        oldest = max(0, stamp - queue["oldest_ready_at"]) if queue["oldest_ready_at"] is not None else None
+        ops_health = {
+            "active": queue["active"], "oldest_ready_seconds": oldest, "failed_last_hour": queue["failed_last_hour"],
+            "alerts": [
+                code for code, triggered in (
+                    ("reply_queue_wait", oldest is not None and oldest >= QUEUE_WAIT_WARN_SECONDS),
+                    ("reply_failures", queue["failed_last_hour"] >= FAILED_REPLY_WARN_PER_HOUR),
+                ) if triggered
+            ],
+            "thresholds": {"oldest_ready_seconds": QUEUE_WAIT_WARN_SECONDS,
+                           "failed_last_hour": FAILED_REPLY_WARN_PER_HOUR},
+        }
         recent = conn.execute(select(runs).select_from(source).where(run_scope)
                               .order_by(runs.c.id.desc()).limit(30)).mappings().all()
         return {
@@ -65,5 +89,6 @@ def overview(account_id, days):
                         "first_token_p95_ms": p95(runs.c.first_token_ms, metrics["streamed"])},
             "trend": [{"date": (first + timedelta(days=i)).date().isoformat(), "count": trend.get(i, 0)}
                       for i in range(days)],
+            "reply_queue": ops_health,
             "recent": [{**row, "stages": json.loads(row["stages"])} for row in recent],
         }

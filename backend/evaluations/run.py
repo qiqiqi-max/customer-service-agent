@@ -26,6 +26,11 @@ async def evaluate(cases):
                 account_id=account, question=question, answer=answer, score=5,
                 status="approved", source="reviewed", created_at=1,
             ))
+        for state, question, answer in cases.get("unpublished_documents", []):
+            conn.execute(faq_documents.insert().values(
+                account_id=account, question=question, answer=answer, score=5,
+                status=state, source="reviewed", created_at=1,
+            ))
     ranks, negatives, failures = [], [], []
     for query, key in cases["queries"]:
         results = [row["question"] for row in _search_mysql_faq(query, scope)]
@@ -39,6 +44,15 @@ async def evaluate(cases):
         ranks.append(rank)
         if rank != 1:
             failures.append(query)
+
+    withheld = cases.get("unpublished_documents", [])
+    unpublished_excluded = 0
+    for _, question, answer in withheld:
+        matched = _search_mysql_faq(question, scope)
+        if any(row["question"] == question or row["answer"] == answer for row in matched):
+            failures.append(f"unpublished FAQ exposed: {question}")
+        else:
+            unpublished_excluded += 1
 
     tools, handoffs, elapsed = [], [], []
     for i, (query, expected, phrase) in enumerate(cases["agent"]):
@@ -62,9 +76,11 @@ async def evaluate(cases):
 
     return {
         "queries": len(cases["queries"]), "agent_cases": len(cases["agent"]),
-        "recall_at_5": sum(map(bool, ranks)) / len(ranks),
+        "recall_at_5": sum(1 <= rank <= 5 for rank in ranks) / len(ranks),
         "mrr": sum(1 / r for r in ranks if r) / len(ranks),
         "no_hit_accuracy": sum(negatives) / len(negatives),
+        "unpublished_faq_excluded": unpublished_excluded,
+        "unpublished_faq_cases": len(withheld),
         "tool_accuracy": sum(tools) / len(tools),
         "refund_handoff": sum(handoffs) / len(handoffs),
         "latency_ms": elapsed, "failures": failures,
