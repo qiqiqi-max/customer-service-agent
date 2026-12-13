@@ -29,7 +29,7 @@ def configure_ticket_access(monkeypatch):
         {"id": "support-teammate", "api_key": TEAMMATE["X-API-Key"], "accounts": [ACCOUNT]},
         {"id": "support-outsider", "api_key": OUTSIDER["X-API-Key"], "accounts": [OTHER_ACCOUNT]},
     ]))
-    monkeypatch.setattr(main, "mock_mode", True)
+    monkeypatch.setattr("app.agents.support.mock_mode", True)
 
 
 @pytest.fixture
@@ -146,7 +146,7 @@ def test_customer_can_link_only_their_own_order(portal, monkeypatch):
 
 
 def test_an_unrelated_upstream_order_cannot_be_linked(portal, monkeypatch):
-    import ticket_api
+    from app.api import tickets as ticket_api
 
     class DifferentOrderService:
         async def get_order(self, account_id, order_id):

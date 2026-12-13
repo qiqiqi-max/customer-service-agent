@@ -84,7 +84,7 @@ export function SupportQueueView() {
               {ticket.assignee_id && <div><dt>负责人</dt><dd>{ticket.assignee_id}</dd></div>}
               {ticket.closed_by && <div><dt>结单人</dt><dd>{ticket.closed_by}</dd></div>}
             </dl>
-            <TicketThread ticket={ticket} />
+            <TicketThread ticket={ticket} older={feed.older} />
             {error && <p className="ticket-error ticket-inset" role="alert">{error}</p>}
             {canClaim && (
               <div className="ticket-actions ticket-inset">

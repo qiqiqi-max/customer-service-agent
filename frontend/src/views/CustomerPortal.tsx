@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import { loadCustomerKey, saveCustomerKey } from "../api/credentials";
 import { ticketsApi } from "../api/tickets";
 import { TicketList, TicketStatusLabel, TicketThread } from "../components/TicketThread";
+import { ReplyPreference } from "../components/ReplyPreference";
 import { useTicketFeed } from "../lib/useTicketFeed";
 
 export function CustomerPortal() {
@@ -101,6 +102,19 @@ function CustomerTickets({ customerKey }: { customerKey: string }) {
     }
   }
 
+  async function rate(score: number) {
+    if (!ticket || busy) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      await ticketsApi.rate(customerKey, ticket.id, score);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "评价失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handoff() {
     if (!selectedId || busy) return;
     setBusy(true);
@@ -127,6 +141,7 @@ function CustomerTickets({ customerKey }: { customerKey: string }) {
           <TicketList tickets={feed.list?.tickets ?? []} selectedId={selectedId ?? null}
             onSelect={select} page={page} onPage={setPage} />
         </fieldset>
+        <ReplyPreference customerKey={customerKey} />
       </aside>
       <section className="panel ticket-detail" aria-label="客户对话">
         <div className="panel-head">
@@ -135,9 +150,18 @@ function CustomerTickets({ customerKey }: { customerKey: string }) {
         </div>
         {feed.error && <p className="ticket-error ticket-inset" role="alert">{feed.error}</p>}
         {ticket?.order_id && <p className="ticket-inset">关联订单 {ticket.order_id}</p>}
-        {ticket && <TicketThread ticket={ticket} />}
+        {ticket && <TicketThread ticket={ticket} older={feed.older} />}
         {ticket?.status === "waiting" && <p className="ticket-inset">已进入人工队列，你可以继续补充信息。</p>}
         {ticket?.status === "closed" && <p className="ticket-inset">此会话已结束。有其他问题时可新建对话。</p>}
+        {ticket?.status === "closed" && (
+          <div className="ticket-rating" role="group" aria-label="服务评价">
+            <span>{ticket.rating ? "感谢评价，可修改" : "服务满意度"}</span>
+            {[1, 2, 3, 4, 5].map(score => (
+              <button key={score} type="button" className={ticket.rating === score ? "btn sm is-active" : "btn sm"}
+                aria-pressed={ticket.rating === score} disabled={busy} onClick={() => void rate(score)}>{score} 分</button>
+            ))}
+          </div>
+        )}
         {actionError && <p className="ticket-error ticket-inset" role="alert">{actionError}</p>}
         {(selectedId === null || (ticket && ticket.status !== "closed")) && (
           <form className="ticket-composer" onSubmit={send}>

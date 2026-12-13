@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import json
 import logging
-import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -15,7 +14,8 @@ import config
 import pandas as pd
 from arkitect.types.llm.model import ActionDetail, ArkMessage, ToolDetail
 from observability import elapsed_ms, log_event, monotonic
-from sqlalchemy import case, desc, insert, select
+from sqlalchemy import case, insert, or_, select
+from app.knowledge import hybrid
 from tos import TosClientV2
 from tos.exceptions import TosServerError
 from volcengine.viking_knowledgebase import VikingKnowledgeBaseService
@@ -253,32 +253,21 @@ def _search_mysql_faq(
     )
     if reviewed_only:
         stmt = stmt.where(faq_documents.c.source == "reviewed")
-    exact = stmt.where(
-        faq_documents.c.question.contains(query, autoescape=True)
-        | faq_documents.c.answer.contains(query, autoescape=True)
+    exact = (faq_documents.c.question.contains(query, autoescape=True)
+             | faq_documents.c.answer.contains(query, autoescape=True))
+    terms = hybrid.candidate_terms(query)
+    matches = [faq_documents.c.question.contains(term, autoescape=True) for term in terms]
+    overlap = sum((case((match, 1), else_=0) for match in matches), 0)
+    # Scope and approval checks always run before ranking, including Dify supplements.
+    order = [case((faq_documents.c.question == query, 2), (exact, 1), else_=0).desc()]
+    if terms:
+        order.append(overlap.desc())
+    stmt = stmt.where(or_(exact, *matches)).order_by(
+        *order, faq_documents.c.created_at.desc(), faq_documents.c.id.desc()
     )
-    recency = (desc(faq_documents.c.created_at), desc(faq_documents.c.id))
     with get_engine().connect() as conn:
-        rows = conn.execute(exact.order_by(*recency).limit(limit)).mappings().all()
-        if not rows:
-            terms = _chinese_search_terms(query)
-            if len(terms) >= 2:
-                overlap = sum(case((faq_documents.c.question.contains(term, autoescape=True), 1), else_=0)
-                              for term in terms)
-                approximate = stmt.where(overlap >= 2).order_by(desc(overlap), *recency)
-                rows = conn.execute(approximate.limit(limit)).mappings().all()
-    return [dict(row) for row in rows]
-
-
-def _chinese_search_terms(query: str) -> list[str]:
-    common = {"请问", "可以", "怎么", "如何", "一下", "什么", "多少", "是否", "我的", "你们", "时候"}
-    terms = dict.fromkeys(
-        word[i:i + 2]
-        for word in re.findall(r"[\u4e00-\u9fff]{2,}", query[:200])
-        for i in range(len(word) - 1)
-        if word[i:i + 2] not in common
-    )
-    return list(terms)[:24]
+        rows = conn.execute(stmt.limit(100)).mappings().all()
+    return hybrid.rank(query, rows, limit)
 
 
 def _format_mysql_prompt(records: List[dict]) -> str:

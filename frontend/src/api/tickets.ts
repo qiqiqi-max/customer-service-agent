@@ -13,6 +13,7 @@ export type TicketPreview = {
   id: string;
   account_id: string;
   title: string;
+  rating?: number | null;
   status: TicketStatus;
   order_id: string | null;
   assignee_id?: string | null;
@@ -28,11 +29,21 @@ const customerPath = "/api/customer/tickets";
 const staffPath = "/api/support/tickets";
 const ticketPath = (base: string, id: string) => `${base}/${encodeURIComponent(id)}`;
 
+export type TicketWindow = SupportTicket & { has_more: boolean };
+
 export const ticketsApi = {
+  window: (key: string | null, id: string, cursor: { after_id?: number; before_id?: number }, signal: AbortSignal) => {
+    const params = new URLSearchParams({ limit: "30" });
+    for (const [name, value] of Object.entries(cursor)) params.set(name, String(value));
+    const base = key === null ? staffPath : customerPath;
+    return request<TicketWindow>(`${ticketPath(base, id)}/messages?${params}`, { customerKey: key ?? undefined, signal });
+  },
   customerList: (customerKey: string, offset = 0, signal?: AbortSignal) =>
     request<TicketListResponse>(`${customerPath}?offset=${offset}&limit=20`, { customerKey, signal }),
   customerDetail: (customerKey: string, id: string, signal?: AbortSignal) =>
     request<SupportTicket>(ticketPath(customerPath, id), { customerKey, signal }),
+  rate: (customerKey: string, id: string, score: number) =>
+    request<{ rating: number }>(`${ticketPath(customerPath, id)}/rating`, { method: "POST", customerKey, body: { score } }),
   openTicket: (customerKey: string, message: string, orderId: string) =>
     request<SupportTicket>(customerPath, { method: "POST", customerKey,
       body: { message, order_id: orderId || undefined }

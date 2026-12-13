@@ -138,3 +138,9 @@ def test_mysql_concurrent_staff_claims_have_one_winner(mysql, monkeypatch):
                 "SELECT status, assignee_id FROM support_tickets WHERE conversation_id = :id"
             ), {"id": ticket["id"]}).one()
         assert tuple(record) == ("assigned", winner)
+
+
+def test_mysql_concurrent_reply_claims_and_lease_recovery(mysql, monkeypatch):
+    from tests.test_reply_jobs import check_race
+
+    check_race(monkeypatch)

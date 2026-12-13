@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import uvicorn
 from sqlalchemy.engine import make_url
@@ -32,7 +33,8 @@ def main() -> None:
         application.FRONTEND_DIST_DIR = Path(build).resolve()
         application.FRONTEND_ASSETS_DIR = application.FRONTEND_DIST_DIR / "assets"
     application.migrate_database()
-    uvicorn.run(application.create_server().app, host="127.0.0.1", port=4187)
+    port = urlsplit(os.environ.get("TICKET_E2E_BASE_URL", "")).port or 4187
+    uvicorn.run(application.create_server().app, host="127.0.0.1", port=port)
 
 
 if __name__ == "__main__":

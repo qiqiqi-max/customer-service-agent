@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ticketsApi } from "../api/tickets";
-import type { SupportTicket, TicketListResponse } from "../api/tickets";
+import { subscribeTickets } from "../api/ticketEvents";
+import type { SupportTicket, TicketListResponse, TicketWindow } from "../api/tickets";
 
 export const TICKET_PAGE_SIZE = 20;
 
@@ -9,51 +10,108 @@ export function useTicketFeed(
   page: number, mutating: boolean
 ) {
   const [list, setList] = useState<TicketListResponse | null>(null);
-  const [detail, setDetail] = useState<SupportTicket | null>(null);
+  const [detail, setDetail] = useState<TicketWindow | null>(null);
+  const current = useRef<TicketWindow | null>(null);
   const [error, setError] = useState("");
-  const [version, setVersion] = useState(0);
+  const [visible, setVisible] = useState(!document.hidden);
+  const load = useRef<(older?: boolean) => void>(() => {});
+  const refresh = useCallback(() => load.current(), []);
+
+  function save(value: TicketWindow | null) {
+    current.current = value;
+    setDetail(value);
+  }
 
   useEffect(() => {
-    if (mutating) return;
+    const change = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  }, []);
+
+  useEffect(() => {
+    if (visible) return subscribeTickets(customerKey, refresh);
+  }, [customerKey, visible, refresh]);
+
+  useEffect(() => {
+    if (mutating || !visible) return;
     const controller = new AbortController();
     const { signal } = controller;
-    let next: number | undefined;
+    let loading = false;
+    let queued = false;
+    let history = false;
+    let retry: number | undefined;
 
-    async function load() {
+    async function sync(older = false) {
+      if (signal.aborted) return;
+      if (loading) {
+        queued = true;
+        history ||= older;
+        return;
+      }
+      loading = true;
+      window.clearTimeout(retry);
       try {
+        const existing = current.current?.id === selectedId ? current.current : null;
+        if (older && existing?.has_more) {
+          const first = existing.messages[0].id;
+          const previous = await ticketsApi.window(customerKey, existing.id, { before_id: first }, signal);
+          if (!signal.aborted) save({ ...existing, messages: [...previous.messages, ...existing.messages],
+            has_more: previous.has_more });
+          return;
+        }
         const offset = page * TICKET_PAGE_SIZE;
-        const [rows, thread] = await Promise.all([
-          customerKey === null ? ticketsApi.staffList(status, offset, signal)
-            : ticketsApi.customerList(customerKey, offset, signal),
-          selectedId === null ? null : customerKey === null ? ticketsApi.staffDetail(selectedId, signal)
-            : ticketsApi.customerDetail(customerKey, selectedId, signal)
-        ]);
+        const rows = await (customerKey === null ? ticketsApi.staffList(status, offset, signal)
+          : ticketsApi.customerList(customerKey, offset, signal));
         if (signal.aborted) return;
         setList(rows);
-        setDetail(thread);
+        if (selectedId) {
+          let thread = existing;
+          while (!signal.aborted) {
+            const after = thread?.messages.at(-1)?.id;
+            const next = await ticketsApi.window(customerKey, selectedId, after ? { after_id: after } : {}, signal);
+            if (signal.aborted) return;
+            thread = thread && after ? { ...next, messages: [...thread.messages, ...next.messages],
+              has_more: thread.has_more } : next;
+            if (!after || !next.has_more || !next.messages.length) break;
+          }
+          if (!signal.aborted) save(thread);
+        } else save(null);
         setError("");
       } catch (error) {
         if (signal.aborted) return;
-        setList(null);
-        setDetail(null);
         setError(error instanceof Error ? error.message : "工单加载失败。");
+        if (!older) {
+          save(null);
+          setList(null);
+          retry = window.setTimeout(refresh, 5000);
+        }
       } finally {
-        if (!signal.aborted) next = window.setTimeout(load, 2500);
+        loading = false;
+        if (queued && !signal.aborted) {
+          const fetchHistory = history;
+          history = queued = false;
+          void sync(fetchHistory);
+          if (fetchHistory) void sync();
+        }
       }
     }
 
-    void load();
+    load.current = sync;
+    void sync();
     return () => {
       controller.abort();
-      window.clearTimeout(next);
+      window.clearTimeout(retry);
+      load.current = () => {};
     };
-  }, [customerKey, status, selectedId, page, mutating, version]);
+  }, [customerKey, status, selectedId, page, mutating, visible, refresh]);
 
   return {
-    list,
-    ticket: detail?.id === selectedId ? detail : null,
-    error,
-    update: setDetail,
-    refresh: () => setVersion(current => current + 1)
+    list, ticket: detail?.id === selectedId ? detail : null, error, refresh,
+    older: () => load.current(true),
+    update: (ticket: SupportTicket) => {
+      const keep = current.current?.id === ticket.id ? current.current.messages.length + 1 : 30;
+      const size = Math.max(30, keep);
+      save({ ...ticket, messages: ticket.messages.slice(-size), has_more: ticket.messages.length > size });
+    }
   };
 }

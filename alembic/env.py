@@ -8,7 +8,7 @@ from database import metadata
 
 
 alembic_config = context.config
-if alembic_config.config_file_name is not None:
+if alembic_config.config_file_name and alembic_config.attributes.get("configure_logger", True):
     fileConfig(alembic_config.config_file_name)
 
 target_metadata = metadata

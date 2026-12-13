@@ -14,9 +14,11 @@ from sqlalchemy import (
     BigInteger,
     Column,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     MetaData,
+    Numeric,
     String,
     Table,
     Text,
@@ -152,6 +154,71 @@ messages = Table(
     Column("created_at", BigInteger, nullable=False),
 )
 
+agent_runs = Table(
+    "agent_runs", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("conversation_id", String(100), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False),
+    Column("created_at", BigInteger, nullable=False, index=True),
+    Column("provider", String(48), nullable=False),
+    Column("model", String(200)),
+    Column("status", String(16), nullable=False),
+    Column("duration_ms", Integer, nullable=False),
+    Column("first_token_ms", Integer),
+    Column("input_tokens", Integer),
+    Column("output_tokens", Integer),
+    Column("cost_cny", Numeric(16, 8)),
+    Column("stages", Text, nullable=False),
+    Index("ix_runs_conversation_time", "conversation_id", "created_at"),
+)
+
+ticket_ratings = Table(
+    "ticket_ratings", metadata,
+    Column("conversation_id", String(100), ForeignKey("support_tickets.conversation_id", ondelete="CASCADE"),
+           primary_key=True),
+    Column("score", Integer, nullable=False),
+)
+
+
+customer_preferences = Table(
+    "customer_preferences", metadata,
+    Column("account_key", String(64), primary_key=True),
+    Column("style", String(16), nullable=False),
+    Column("expires_at", BigInteger, nullable=False, index=True),
+)
+
+
+ticket_events = Table(
+    "ticket_events", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("conversation_id", String(100), ForeignKey("support_tickets.conversation_id", ondelete="CASCADE"), index=True),
+)
+
+
+@event.listens_for(ticket_events, "after_create")
+def _init_event_lock(table, connection, **kwargs):
+    # Reserved row serializes ID allocation through commit on MySQL.
+    connection.execute(table.insert().values(id=1, conversation_id=None))
+
+
+ticket_reply_jobs = Table(
+    "ticket_reply_jobs",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("conversation_id", String(100), ForeignKey("support_tickets.conversation_id", ondelete="CASCADE"), nullable=False),
+    Column("message_id", Integer, ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, unique=True),
+    Column("status", String(16), nullable=False),
+    Column("attempts", Integer, nullable=False),
+    Column("available_at", BigInteger, nullable=False),
+    Column("lease_until", BigInteger),
+    Column("lease_token", String(32)),
+    Column("last_error", String(64)),
+    Column("created_at", BigInteger, nullable=False),
+    Column("updated_at", BigInteger, nullable=False),
+    Index("ix_reply_ready", "status", "available_at"),
+    Index("ix_reply_expired", "status", "lease_until"),
+    Index("ix_reply_ticket", "conversation_id", "status"),
+)
+
 tool_calls = Table(
     "tool_calls",
     metadata,
@@ -282,6 +349,8 @@ def init_db() -> None:
 
 def migrate_database() -> None:
     alembic_config = AlembicConfig(str(Path(__file__).resolve().parent / "alembic.ini"))
+    # The running server owns logging. fileConfig would disable its event logger.
+    alembic_config.attributes["configure_logger"] = False
     command.upgrade(alembic_config, "head")
 
 

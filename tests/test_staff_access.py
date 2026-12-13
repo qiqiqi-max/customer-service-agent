@@ -20,9 +20,9 @@ def staff_client(monkeypatch):
          "can_approve_refunds": True, "can_review_faq": True},
     ])
     monkeypatch.setenv("STAFF_ACCESS_JSON", config)
-    monkeypatch.setattr(main, "api_keys", ["old-business-key"])
-    monkeypatch.setattr(main, "refund_approver_keys", ["old-approver-key"])
-    monkeypatch.setattr(main, "mock_mode", True)
+    monkeypatch.setattr("app.core.auth.api_keys", ["old-business-key"])
+    monkeypatch.setattr("app.core.auth.refund_approver_keys", ["old-approver-key"])
+    monkeypatch.setattr("app.agents.support.mock_mode", True)
     with TestClient(main.create_server().app) as client:
         yield client
 
@@ -95,7 +95,7 @@ def test_staff_credentials_are_not_forwarded_to_models(staff_client, monkeypatch
         provider_headers.append(dict(get_headers()))
         return main._text_response(None, "mock-model", "ok", None, "mock-conversation")
 
-    monkeypatch.setattr(main, "_run_non_stream_chat", model_response)
+    monkeypatch.setattr("app.api.chat._run_non_stream_chat", model_response)
     body = {"message": "hello", "account_id": "staff-customer"}
     assert staff_client.post("/api/chat", headers={"Authorization": "Bearer agent-key"}, json=body).status_code == 200
     assert staff_client.post("/api/chat", headers={

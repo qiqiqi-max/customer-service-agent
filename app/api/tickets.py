@@ -4,14 +4,24 @@ import asyncio
 from typing import Literal
 
 from arkitect.utils.context import get_headers, set_headers
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import Headers
 
-import ticket_store
+from app.agents import memory
+from app.repositories import tickets as ticket_store
+from app.services.ticket_events import subscribe
 from business_services import BusinessServiceError, get_business_service
-from observability import log_event
 from staff_access import StaffPrincipal, key_digest
+
+
+class Rating(BaseModel):
+    score: int = Field(strict=True, ge=1, le=5)
+
+
+class Preference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    style: Literal["brief", "detailed"] | None
 
 
 class TicketMessage(BaseModel):
@@ -55,6 +65,45 @@ def ticket_router(authenticate_staff) -> APIRouter:
             raise HTTPException(401, "请在接入配置中填写个人客服密钥。")
         return staff
 
+    @router.get("/api/customer/preferences")
+    async def read_preference(account_id: str = Depends(customer_account)):
+        return await _store(memory.preference, account_id)
+
+    @router.post("/api/customer/preferences")
+    async def save_preference(payload: Preference, account_id: str = Depends(customer_account)):
+        return await _store(memory.set_preference, account_id, payload.style)
+
+    @router.get("/api/customer/tickets/events")
+    async def customer_events(account_id: str = Depends(customer_account),
+                              cursor: int | None = Header(None, alias="Last-Event-ID", ge=0)):
+        return subscribe(frozenset({account_id}), cursor)
+
+    @router.get("/api/support/tickets/events")
+    async def staff_events(staff: StaffPrincipal = Depends(staff_only),
+                           cursor: int | None = Header(None, alias="Last-Event-ID", ge=0)):
+        return subscribe(staff.accounts, cursor)
+
+    async def page(ticket_id: str, accounts, before_id, after_id, limit):
+        if before_id is not None and after_id is not None:
+            raise HTTPException(422, "Choose one cursor direction.")
+        return await _store(ticket_store.message_page, ticket_id, accounts, before_id, after_id, limit)
+
+    @router.get("/api/customer/tickets/{ticket_id}/messages")
+    async def customer_messages(
+        ticket_id: str, account_id: str = Depends(customer_account),
+        before_id: int | None = Query(None, ge=1), after_id: int | None = Query(None, ge=0),
+        limit: int = Query(30, ge=1, le=100),
+    ):
+        return _customer_view(await page(ticket_id, frozenset({account_id}), before_id, after_id, limit))
+
+    @router.get("/api/support/tickets/{ticket_id}/messages")
+    async def staff_messages(
+        ticket_id: str, staff: StaffPrincipal = Depends(staff_only),
+        before_id: int | None = Query(None, ge=1), after_id: int | None = Query(None, ge=0),
+        limit: int = Query(30, ge=1, le=100),
+    ):
+        return await page(ticket_id, staff.accounts, before_id, after_id, limit)
+
     @router.get("/api/customer/tickets")
     async def customer_tickets(
         account_id: str = Depends(customer_account),
@@ -79,8 +128,8 @@ def ticket_router(authenticate_staff) -> APIRouter:
                 or ("account_id" in order and str(order["account_id"]) != account_id)
             ):
                 raise HTTPException(404, "该客户下找不到此订单。")
-        ticket_id, message_id = await _store(ticket_store.create_ticket, account_id, payload.message, payload.order_id)
-        _schedule_reply(request.app, ticket_id, account_id, message_id)
+        ticket_id, _ = await _store(ticket_store.create_ticket, account_id, payload.message, payload.order_id)
+        request.app.state.ticket_wake.set()
         return await _customer_ticket(ticket_id, account_id)
 
     @router.get("/api/customer/tickets/{ticket_id}")
@@ -93,13 +142,17 @@ def ticket_router(authenticate_staff) -> APIRouter:
     ):
         message_id = await _store(ticket_store.add_customer_message, ticket_id, account_id, payload.message)
         if message_id is not None:
-            _schedule_reply(request.app, ticket_id, account_id, message_id)
+            request.app.state.ticket_wake.set()
         return await _customer_ticket(ticket_id, account_id)
 
     @router.post("/api/customer/tickets/{ticket_id}/handoff")
     async def handoff(ticket_id: str, account_id: str = Depends(customer_account)):
         await _store(ticket_store.request_handoff, ticket_id, account_id)
         return await _customer_ticket(ticket_id, account_id)
+
+    @router.post("/api/customer/tickets/{ticket_id}/rating")
+    async def rate(ticket_id: str, payload: Rating, account_id: str = Depends(customer_account)):
+        return await _store(ticket_store.rate_ticket, ticket_id, account_id, payload.score)
 
     @router.get("/api/support/tickets")
     async def support_queue(
@@ -152,29 +205,3 @@ def _customer_view(ticket: dict) -> dict:
         for message in result["messages"]:
             message.pop("author_id", None)
     return result
-
-
-def _schedule_reply(app: FastAPI, ticket_id: str, account_id: str, message_id: int) -> None:
-    # Own the task at application scope so client disconnects cannot cancel a persisted turn.
-    task = asyncio.create_task(_reply(app, ticket_id, account_id, message_id))
-    app.state.ticket_tasks.add(task)
-
-    def done(finished: asyncio.Task) -> None:
-        app.state.ticket_tasks.discard(finished)
-        if not finished.cancelled() and (error := finished.exception()) is not None:
-            log_event("ticket.reply_failed", level="error", ticket_id=ticket_id, error_type=type(error).__name__)
-
-    task.add_done_callback(done)
-
-
-async def _reply(app: FastAPI, ticket_id: str, account_id: str, message_id: int) -> None:
-    context = await _store(ticket_store.agent_history, ticket_id, account_id, message_id)
-    if context is None:
-        return
-    history, order_id = context
-    try:
-        response = await asyncio.wait_for(app.state.ticket_agent(account_id, ticket_id, history, order_id), timeout=45)
-    except Exception as exc:
-        log_event("ticket.agent_failed", level="warning", ticket_id=ticket_id, error_type=type(exc).__name__)
-        response = None
-    await _store(ticket_store.finish_agent_reply, ticket_id, account_id, message_id, response)
