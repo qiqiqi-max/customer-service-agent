@@ -153,6 +153,28 @@ test("an outstanding refund lookup does not block replying in the reopened conve
   }
 });
 
+test("narrow desk keeps navigation on one row and inserts editable drafts", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/");
+  const nav = page.getByRole("navigation");
+  const buttons = nav.getByRole("button");
+  await expect(buttons.first()).toBeVisible();
+  const rows = await buttons.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+  expect(new Set(rows).size).toBe(1);
+  await expect(page.locator(".prompt-card")).toHaveCount(4);
+  const prompt = page.locator('[data-scenario="logistics"]');
+  const text = await prompt.locator("span").last().innerText();
+  await prompt.click();
+  const draft = page.getByLabel("客户消息", { exact: true });
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue(text);
+  await expect(page.locator(".popover-trigger").first()).toContainText("物流咨询");
+  await expect(page.locator(".popover-trigger").nth(1)).toContainText("2 项");
+  await expect(page.locator(".msg.is-user")).toHaveCount(0);
+  await nav.getByRole("button", { name: "接入配置" }).click();
+  await expect(page.getByRole("heading", { name: "接入配置", exact: true }).first()).toBeVisible();
+});
+
 for (const width of [1440, 390]) {
   test(`workbench layout and keyboard affordances at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -180,6 +202,14 @@ for (const width of [1440, 390]) {
     const headline = page.locator(".draft-sheet h2");
     await expect(headline).toBeVisible();
     await expect(page.locator(".composer textarea")).toBeInViewport();
+    const composer = await page.locator(".composer").boundingBox();
+    const list = await page.locator(".message-list").boundingBox();
+    expect(composer!.y).toBeGreaterThanOrEqual(list!.y + list!.height - 1);
+    const bottom = width === 390 ? (await navigation.boundingBox())!.y : page.viewportSize()!.height;
+    expect(composer!.y + composer!.height).toBeCloseTo(bottom, 0);
+    await page.locator(".composer .popover-trigger").first().click();
+    await expect(page.locator(".popover-panel")).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
     const fits = () => page.evaluate(() =>
       document.documentElement.scrollWidth <= document.documentElement.clientWidth);
     expect(await fits()).toBe(true);

@@ -1,3 +1,4 @@
+import { ConversationList } from "./components/ConversationList";
 import { ChartColumn, ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings, Undo2, UsersRound } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
@@ -77,7 +78,8 @@ export function App() {
   const [canReviewFaq, setCanReviewFaq] = useState(false);
   const [focusedFaqId, setFocusedFaqId] = useState<number>();
   const isWide = useMediaQuery("(min-width: 1200px)");
-  const [contextOpen, setContextOpen] = useState(isWide);
+  const [contextOpen, setContextOpen] = useState(false);
+  const inConversation = messages.some(item => item.role !== "system");
 
   const activeScenario = useMemo(
     () => SCENARIOS.find((item) => item.id === activeScenarioId) ?? SCENARIOS[0],
@@ -102,8 +104,8 @@ export function App() {
 
   // The context panel is docked on wide screens and a drawer on narrow ones.
   useEffect(() => {
-    setContextOpen(isWide);
-  }, [isWide]);
+    setContextOpen(isWide && inConversation);
+  }, [isWide, inConversation]);
 
   useEffect(() => {
     if (!contextOpen || isWide) return;
@@ -494,17 +496,16 @@ export function App() {
           <div className="brand-mark"><Headphones size={21} strokeWidth={1.8} /></div>
           <div>
             <strong>客服中控台</strong>
-            <small>客户服务工作台</small>
           </div>
         </div>
 
-        <div className="nav-label">工作空间</div>
         <nav className="nav" aria-label="主导航">
           {viewItems.map((item) => {
             const Icon = item.icon;
             return (
               <button
                 key={item.id}
+                data-view={item.id}
                 aria-current={activeView === item.id ? "page" : undefined}
                 className={activeView === item.id ? "nav-item is-active" : "nav-item"}
                 onClick={() => {
@@ -520,6 +521,13 @@ export function App() {
           })}
         </nav>
 
+        {activeView === "desk" && (
+          <section className="conversation-rail" aria-labelledby="desk-recent-heading">
+            <h2 id="desk-recent-heading">最近会话</h2>
+            <ConversationList items={conversations} activeId={conversationId} onOpen={openConversation} />
+          </section>
+        )}
+
         <div className="sidebar-foot">
           <span className={`status-dot is-${health}`}>{healthLabel}</span>
           <button className="icon-btn" onClick={refreshHealth} title="刷新服务状态" type="button">
@@ -532,7 +540,7 @@ export function App() {
         <header className="page-header">
           <div className="page-title">
             <h1>{activeViewItem.title}</h1>
-            <p>{activeViewItem.subtitle}</p>
+            {activeView !== "desk" && <p>{activeViewItem.subtitle}</p>}
           </div>
           <div className="page-actions">
             {activeView === "support" ? (
@@ -557,7 +565,7 @@ export function App() {
                 <RotateCcw size={14} />
               </button>
             </label>
-            <button className="btn" onClick={startNewConversation} title="新接待" type="button">
+            <button className="btn new-reception" onClick={startNewConversation} title="新接待" type="button">
               <Plus size={16} />
               <span className="btn-text">新接待</span>
             </button>

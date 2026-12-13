@@ -25,34 +25,41 @@
   font-weight: 600;
 }
 
-.tabs {
+.context .tabs {
   display: flex;
   flex: none;
-  gap: 16px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--line);
+  gap: 3px;
+  margin: 0 14px;
+  padding: 3px;
+  background: var(--surface-3);
+  border-radius: 11px;
 }
 
-.tab {
+.context .tab {
   display: inline-flex;
+  flex: 1;
   align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 2px;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 3px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: 8px;
   background: transparent;
   color: var(--ink-2);
-  font-weight: 500;
+  font-size: 13px;
 }
 
-.tab:hover {
+.context .tab:hover { color: var(--ink); background: #ffffff80; }
+.context .tab.is-active {
+  background: var(--surface);
   color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #20365124;
 }
 
-.tab.is-active {
-  border-bottom-color: var(--primary);
-  color: var(--primary-hover);
+@media (max-width: 899px) {
+  .context .tab { min-height: 44px; }
 }
 
 .context-body {

@@ -214,7 +214,9 @@
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 24px;
+  top: max(8px, env(safe-area-inset-top));
+  width: max-content;
+  pointer-events: none;
   z-index: 60;
   max-width: calc(100vw - 32px);
   padding: 10px 16px;

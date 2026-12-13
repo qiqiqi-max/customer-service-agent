@@ -259,133 +259,54 @@
   }
 }
 
-/* Empty state */
-.welcome {
-  display: grid;
-  gap: 0;
-  flex: none;
-  width: min(620px, 100%);
-  margin: auto;
-  padding: 28px 0 48px;
-  text-align: left;
-}
-
-.welcome-heading {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.welcome-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 56px;
-  height: 56px;
-  border: 1px solid var(--primary-border);
-  border-radius: 16px;
-  background: var(--primary-soft);
-  color: var(--primary);
-}
-
-.welcome-eyebrow {
-  margin-bottom: 2px;
-  color: var(--primary-hover);
-  font-size: 12px;
-}
-
-.welcome h2 {
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.04em;
-}
-
-.welcome > p {
-  margin-top: 18px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.prompt-section-title {
+/* Reception shortcuts */
+.scenario-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: 32px 0 10px;
-  color: var(--ink-2);
-  font-size: 12px;
-  font-weight: 500;
+  margin-bottom: 16px;
 }
-
-.prompt-section-title > span {
-  color: var(--muted);
-  font-weight: 400;
-}
-
+.scenario-heading h2 { font-size: 18px; }
 .prompt-list {
   display: grid;
-  gap: 8px;
-  text-align: left;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
-
 .prompt-card {
+  --light: #aedaff;
+  --deep: #1583ff;
+  --tint: #e4f1ff;
+  position: relative;
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 16px;
-  align-items: center;
-  gap: 12px;
-  min-height: 60px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--ink-2);
-  font-size: 13px;
-  line-height: 1.7;
+  align-content: center;
+  gap: 10px;
+  min-height: 150px;
+  padding: 22px 124px 22px 24px;
   text-align: left;
-  box-shadow: var(--shadow-sm);
-  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: radial-gradient(ellipse 70% 140% at 100% 100%, var(--tint), white);
+  box-shadow: 0 3px 8px rgb(35 60 110 / 3%);
+  transition: border-color .18s, box-shadow .18s, transform .18s;
 }
-
+.prompt-card[data-scenario="order"] { --light: #e1d2ff; --deep: #925ff9; --tint: #f1ebff; }
+.prompt-card[data-scenario="logistics"] { --light: #99e1d5; --deep: #00ab95; --tint: #dff6f2; }
+.prompt-card[data-scenario="refund"] { --light: #ffd0af; --deep: #ff823b; --tint: #fff0e6; }
+.prompt-card strong { font-size: 18px; }
+.prompt-card span { line-height: 1.7; color: #545e70; text-wrap: pretty; }
+.prompt-arrow { position: absolute; top: 16px; right: 16px; color: #788397; }
+.scenario-art { position: absolute; width: 92px; right: 27px; top: 50%; transform: translateY(-50%); }
 .prompt-card:hover {
-  background: var(--primary-soft);
-  border-color: var(--primary-border);
-  color: var(--primary-hover);
-  box-shadow: var(--shadow);
-}
-
-.prompt-number {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--primary-soft);
-  color: var(--primary-hover);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.prompt-card > svg {
-  color: var(--primary);
-  transition: transform 0.15s;
-}
-
-.prompt-card:hover > svg {
-  transform: translate(2px, -2px);
+  transform: translateY(-2px);
+  border-color: var(--light);
+  box-shadow: 0 7px 20px rgb(35 60 110 / 8%);
 }
 
 /* Composer */
 .composer {
   flex: none;
   padding: 16px 24px 20px;
-  border-top: 1px solid var(--line);
-}
-
-.composer-label {
-  margin-bottom: 10px;
-  color: var(--ink-2);
-  font-size: 12px;
-  font-weight: 500;
+  border-top: 0;
 }
 
 .prompt-chips {
@@ -419,7 +340,7 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
@@ -449,22 +370,9 @@
   padding: 4px 6px 6px 12px;
 }
 
-.composer-foot span {
+.composer-foot .send-hint {
   color: var(--muted);
   font-size: 12px;
-}
-
-.composer-foot kbd {
-  padding: 1px 4px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  font: inherit;
-  font-size: 11px;
-}
-
-.composer-foot i {
-  margin: 0 6px;
-  font-style: normal;
 }
 
 .composer-foot .btn {
@@ -482,7 +390,8 @@
     padding: 8px;
   }
 
-  .popover-trigger em,
+  .popover-trigger { padding-inline: 6px; gap: 3px; }
+  .popover:first-child em,
   .archive-state {
     display: none;
   }
@@ -500,23 +409,11 @@
     padding: 14px 12px;
   }
 
-  .welcome {
-    padding: 24px 4px;
-  }
-
-  .welcome h2 {
-    font-size: 20px;
-  }
-
-  .msg {
-    max-width: 88%;
-  }
-
   .composer {
     padding: 12px;
   }
 
-  .composer-foot span {
+  .composer-foot .send-hint {
     display: none;
   }
 }

@@ -1,3 +1,4 @@
+import { MessagesSquare } from "lucide-react";
 import type { ConversationSummary } from "../types";
 
 export function ConversationList({ items, activeId, onOpen }: {
@@ -5,7 +6,7 @@ export function ConversationList({ items, activeId, onOpen }: {
   activeId: string | null;
   onOpen: (id: string) => void;
 }) {
-  if (!items.length) return <p className="conversation-empty">暂无历史会话</p>;
+  if (!items.length) return <p className="conversation-empty"><MessagesSquare size={26} strokeWidth={1.5} aria-hidden="true" />暂无历史会话</p>;
   return (
     <ul className="conversation-list">
       {items.slice(0, 6).map((item) => (
