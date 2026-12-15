@@ -1,0 +1,49 @@
+.ticket-assistant {
+  min-width: 0;
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.ticket-assistant .panel-head { gap: 6px; }
+.ticket-assistant :is(h2, h3), .assist-tags, .assist-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ticket-assistant h2 { flex: 1; }
+.ticket-assistant h2 svg, .assist-reply h3 { color: var(--primary); }
+.ticket-assistant h3 { margin: 0 0 5px; font-size: 13px; font-weight: 650; }
+.ticket-assistant p, .ticket-assistant ol { margin: 0; }
+.ticket-assistant ol { padding-inline-start: 19px; }
+.ticket-assistant li::marker { color: var(--primary); font-weight: 600; }
+.ticket-assistant small { color: var(--muted); text-align: center; font-size: 12px; }
+.assist-source { color: var(--muted); font-size: 12px; }
+.assist-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; padding: 16px; font-size: 14px; line-height: 1.55; }
+.assist-tags, .assist-actions { flex-wrap: wrap; }
+.assist-tags span { background: var(--surface-3); border-radius: 20px; padding: 3px 10px; font-size: 12px; font-weight: 550; }
+.assist-tags span:first-child { background: var(--primary-soft); color: var(--primary-hover); }
+.assist-cautions, .assist-reply { padding: 12px; border-radius: var(--radius-sm); }
+.assist-cautions { color: var(--warning); background: var(--warning-soft); font-size: 13px; }
+.assist-reply { border: 1px solid var(--line); background: var(--surface); }
+.assist-reply p { white-space: pre-wrap; max-height: 14em; overflow: auto; }
+.assist-actions .btn { flex: 1; }
+.assist-reply .assist-actions { margin-top: 10px; }
+
+@media (min-width: 1200px) {
+  .ticket-workspace:has(.with-assistant) { grid-template-columns: minmax(200px, 21%) minmax(0, 1fr); }
+  .ticket-detail.with-assistant {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 25vw, 380px);
+    align-content: start;
+    grid-auto-rows: max-content;
+  }
+  .with-assistant > :not(.ticket-assistant) { grid-column: 1; min-width: 0; }
+  .with-assistant > .ticket-assistant { grid-area: 1 / 2 / 9 / 3; border-top: none; border-left: 1px solid var(--line); }
+}
+
+@media (max-width: 760px) {
+  .ticket-assistant :is(.btn, .icon-btn) { min-height: 44px; }
+  .ticket-assistant .icon-btn { width: 44px; }
+  .assist-body { gap: 12px; padding: 12px; }
+}

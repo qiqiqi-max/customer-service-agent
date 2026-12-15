@@ -46,6 +46,12 @@ test("customer and staff complete an actual persisted support ticket", async ({ 
     await desk.getByRole("button", { name: new RegExp(subject) }).click();
     await desk.getByRole("button", { name: "认领并接管" }).click();
     await expect(page.getByRole("status").filter({ hasText: "人工处理中" })).toBeVisible();
+    const assistant = desk.getByRole("complementary", { name: "智能客服助手" });
+    await expect(assistant).toContainText("本地建议");
+    await expect(desk.getByLabel("人工回复")).toHaveValue("");
+    await assistant.getByRole("button", { name: "采用草稿" }).click();
+    await expect(desk.getByLabel("人工回复")).toBeFocused();
+    await expect(desk.getByLabel("人工回复")).not.toHaveValue("");
     await desk.getByLabel("人工回复").fill("人工客服已为你核对订单。");
     await desk.getByRole("button", { name: "发送回复" }).click();
     await expect(page.getByRole("log").getByText("人工客服已为你核对订单。")).toBeVisible();

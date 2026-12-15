@@ -18,6 +18,7 @@ export type TicketPreview = {
   status: TicketStatus;
   order_id: string | null;
   assignee_id?: string | null;
+  assigned_at?: number | null;
   closed_by?: string | null;
   handoff_reason: string | null;
   updated_at: number;
@@ -34,7 +35,21 @@ const ticketPath = (base: string, id: string) => `${base}/${encodeURIComponent(i
 
 export type TicketWindow = (CustomerTicket | StaffTicket) & { has_more: boolean };
 
+export type AssistTone = "standard" | "brief" | "warm";
+export type Assistance = {
+  message_id: number;
+  summary: string;
+  intent: string;
+  sentiment: string;
+  steps: string[];
+  reply: string;
+  cautions: string[];
+  source: "model" | "local";
+};
+
 export const ticketsApi = {
+  assist: (id: string, body: { message_id: number; tone: AssistTone; draft?: string }, signal: AbortSignal) =>
+    request<Assistance>(`${ticketPath(staffPath, id)}/assist`, { method: "POST", body, signal }),
   window: (key: string | null, id: string, cursor: { after_id?: number; before_id?: number }, signal: AbortSignal) => {
     const params = new URLSearchParams({ limit: "30" });
     for (const [name, value] of Object.entries(cursor)) params.set(name, String(value));

@@ -29,6 +29,86 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("ticket assistant keeps the draft private until the owner adopts and sends it", async ({ page }) => {
+  const calls: { message_id: number; tone: string; draft?: string }[] = [];
+  let sent = 0;
+  let assigned = false;
+  let latest = 1;
+  const detail = () => ({ ...ticket, status: assigned ? "assigned" : "waiting", assignee_id: assigned ? "staff-1" : null,
+    title: "物流进度查询", has_more: false, messages: Array.from({ length: latest }, (_, i) => ({
+      id: i + 1, source: "customer", content: i ? "明天急用，麻烦帮我看看。" : "我的快递两天没更新了，能查一下吗？", created_at: createdAt
+    })) });
+  await page.route("**/api/support/tickets?*", route => route.fulfill({ json: {
+    tickets: [detail(), { ...ticket, id: "ticket-2", assignee_id: "staff-2" }], staff_id: "staff-1"
+  } }));
+  await page.route("**/tickets/ticket-2/messages?*", route => route.fulfill({ json: {
+    ...ticket, id: "ticket-2", assignee_id: "staff-2", has_more: false
+  } }));
+  await page.route("**/tickets/ticket-1/claim", route => {
+    assigned = true;
+    return route.fulfill({ json: detail() });
+  });
+  await page.route("**/tickets/ticket-1/messages?*", route => {
+    const after = Number(new URL(route.request().url()).searchParams.get("after_id"));
+    return route.fulfill({ json: { ...detail(), messages: detail().messages.slice(after) } });
+  });
+  await page.route("**/tickets/ticket-1/messages", route => { sent++; return route.abort(); });
+  await page.route("**/tickets/ticket-1/assist", route => {
+    const data = route.request().postDataJSON();
+    calls.push(data);
+    if (data.tone === "brief") return route.abort();
+    return route.fulfill({ json: { message_id: data.message_id, summary: data.message_id === 1
+      ? "客户反映物流两天没有更新，希望查询包裹进度。" : "客户明天急用，需核实派送进度。",
+      intent: "物流查询", sentiment: "焦急", steps: ["查看最新物流节点。", "联系承运方核实停滞原因。"],
+      cautions: ["避免承诺未经核实的送达时间。"], source: "model",
+      reply: data.tone === "warm" ? "让您久等了，我来核实。" : "您好，我来为您核实最新物流进度，确认后再回复您。" } });
+  });
+  const button = (name: string | RegExp) => page.getByRole("button", { name });
+  const assistant = page.getByRole("complementary", { name: "智能客服助手" });
+  const input = page.getByLabel("人工回复");
+  await page.goto("/workbench");
+  await page.getByRole("navigation").getByRole("button", { name: "客服待办" }).click();
+  await button(/物流进度查询/).click();
+  await expect(button("认领并接管")).toBeVisible();
+  await expect(assistant).toHaveCount(0);
+  await button("认领并接管").click();
+  await expect(assistant).toContainText("AI 建议");
+  await expect(input).toHaveValue("");
+  expect(calls).toEqual([{ message_id: 1, tone: "standard" }]);
+  const bounds = await assistant.boundingBox();
+  expect(bounds!.x).toBeGreaterThan((await input.boundingBox())!.x);
+  if (process.env.ASSIST_PREVIEW) await page.screenshot({ path: "../output/assistant-desktop.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assistant.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  expect((await assistant.boundingBox())!.y).toBeLessThan((await input.boundingBox())!.y);
+  if (process.env.ASSIST_PREVIEW) await assistant.screenshot({ path: "../output/assistant-mobile.png" });
+  await input.fill("客服写好的文字");
+  await button("更温和").click();
+  await expect(assistant).toContainText("让您久等了");
+  expect(calls.at(-1)).toEqual({ message_id: 1, tone: "warm", draft: "客服写好的文字" });
+  await button("采用草稿").click();
+  await expect(input).toHaveValue("客服写好的文字");
+  await button("确认替换").click();
+  await expect(input).toHaveValue("让您久等了，我来核实。");
+  await expect(input).toBeFocused();
+  await button("更简洁").click();
+  await expect(button("重试生成")).toBeVisible();
+  await expect(input).toBeEditable();
+  await button("重试生成").click();
+  await expect(assistant).toContainText("物流两天");
+  await button(/核对重复下单/).click();
+  await expect(page.getByRole("heading", { name: ticket.title })).toBeVisible();
+  await expect(assistant).toHaveCount(0);
+  await button(/物流进度查询/).click();
+  await expect(assistant).toContainText("物流两天");
+  latest++;
+  await button("刷新工单").click();
+  await expect(assistant).toContainText("客户明天急用");
+  expect(calls.map(call => call.message_id)).toEqual([1, 1, 1, 1, 2]);
+  expect(sent).toBe(0);
+});
+
 async function openAfterSales(page: Page) {
   await page.goto("/workbench");
   await page.getByRole("navigation").getByRole("button", { name: "售后待办" }).click({ timeout: 3000 });

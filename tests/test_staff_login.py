@@ -48,6 +48,23 @@ def login(client, username, password=PASSWORD):
     return {"X-Staff-Session": result.json()["token"]}
 
 
+def test_logout_during_ticket_assistance_discards_result(client, monkeypatch):
+    from backend.app.repositories import tickets
+
+    headers = login(client, AGENT)
+    ticket_id, message_id = tickets.create_ticket("100000", "查询包裹", None)
+    url = f"/api/support/tickets/{ticket_id}"
+    assert client.post(url + "/claim", headers=headers).status_code == 200
+
+    async def generate(ticket, tone, draft):
+        await asyncio.to_thread(staff_login.logout, headers["X-Staff-Session"])
+        return {"summary": "旧会话的结果"}
+
+    monkeypatch.setattr("backend.app.services.ticket_assistant.generate", generate)
+    result = client.post(url + "/assist", headers=headers, json={"message_id": message_id})
+    assert result.status_code == 401 and "旧会话的结果" not in result.text
+
+
 def test_password_and_session_lifecycle(client):
     assert client.get("/api/auth/me").status_code == 401
     assert client.get("/api/admin/staff", headers={"X-API-Key": "old-" + ADMIN}).status_code == 401

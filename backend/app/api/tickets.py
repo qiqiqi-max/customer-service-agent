@@ -10,7 +10,9 @@ from starlette.datastructures import Headers
 
 from backend.app.agents import memory
 from backend.app.repositories import tickets as ticket_store
+from backend.app.services import ticket_assistant
 from backend.app.services.ticket_events import subscribe
+from backend.model_connection import use_model_connection
 from backend.business_services import BusinessServiceError, get_business_service
 import backend.after_sales_store as after_sales_store
 import backend.config as config
@@ -95,17 +97,22 @@ def ticket_router(authenticate_staff) -> APIRouter:
                               cursor: int | None = Header(None, alias="Last-Event-ID", ge=0)):
         return subscribe(frozenset({account_id}), cursor)
 
-    @router.get("/api/support/tickets/events")
-    async def staff_events(request: Request, staff: StaffPrincipal = Depends(staff_only),
-                           cursor: int | None = Header(None, alias="Last-Event-ID", ge=0)):
+    def authorization_check(request: Request, staff: StaffPrincipal):
         digest = getattr(request.state, "managed_staff_digest", None)
         session = getattr(request.state, "staff_session", None)
+
         def still_authorized():
             if session:
                 return session_staff(request.app.state.staff_access, session) == (staff, False)
             current = find_staff(digest)
             return current == staff and not password_enabled(staff.id)
-        return subscribe(staff.accounts, cursor, still_authorized if session or digest is not None else None)
+
+        return still_authorized if session or digest is not None else None
+
+    @router.get("/api/support/tickets/events")
+    async def staff_events(request: Request, staff: StaffPrincipal = Depends(staff_only),
+                           cursor: int | None = Header(None, alias="Last-Event-ID", ge=0)):
+        return subscribe(staff.accounts, cursor, authorization_check(request, staff))
 
     async def page(ticket_id: str, accounts, before_id, after_id, limit):
         if before_id is not None and after_id is not None:
@@ -197,6 +204,26 @@ def ticket_router(authenticate_staff) -> APIRouter:
     async def claim(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
         await _store(ticket_store.claim_ticket, ticket_id, staff.accounts, staff.id)
         return await _ticket_snapshot(ticket_id, staff.accounts)
+
+    @router.post("/api/support/tickets/{ticket_id}/assist")
+    async def assist(ticket_id: str, request: Request, payload: ticket_assistant.TicketAssistRequest,
+                     staff: StaffPrincipal = Depends(staff_only), _connection=Depends(use_model_connection)):
+        async def snapshot():
+            ticket = await page(ticket_id, staff.accounts, None, None, 12)
+            await _store(ticket_store._require_assignee, ticket, staff.id)
+            if not ticket["messages"] or ticket["messages"][-1]["id"] != payload.message_id:
+                raise HTTPException(409, "工单有新消息，请刷新后重新生成。")
+            return ticket
+
+        ticket = await snapshot()
+        suggestion = await ticket_assistant.generate(ticket, payload.tone, payload.draft)
+        authorized = authorization_check(request, staff)
+        if authorized and not await asyncio.to_thread(authorized):
+            raise HTTPException(401, "员工登录或权限已变更，请重新登录。")
+        current = await snapshot()
+        if current["refund"] != ticket["refund"]:
+            raise HTTPException(409, "退款进度已变化，请刷新后重新生成。")
+        return suggestion
 
     @router.post("/api/support/tickets/{ticket_id}/messages")
     async def staff_message(ticket_id: str, payload: TicketMessage, staff: StaffPrincipal = Depends(staff_only)):

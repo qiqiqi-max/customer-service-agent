@@ -1,8 +1,9 @@
 import { RotateCcw, Send } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ticketsApi } from "../api/tickets";
-import type { StaffTicket } from "../api/tickets";
+import type { Assistance, StaffTicket } from "../api/tickets";
+import { TicketAssistant } from "../components/TicketAssistant";
 import { RefundAudit, RefundProgress } from "../components/RefundProgress";
 import { TicketList, TicketStatusLabel, TicketThread } from "../components/TicketThread";
 import { useTicketFeed } from "../lib/useTicketFeed";
@@ -12,6 +13,8 @@ export function SupportQueueView() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [draft, setDraft] = useState("");
+  const [suggestions] = useState(() => new Map<string, Assistance>());
+  const composer = useRef<HTMLTextAreaElement>(null);
   const [refundReason, setRefundReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -19,6 +22,8 @@ export function SupportQueueView() {
   const ticket = feed.ticket;
   const canClaim = ticket?.status === "open" || ticket?.status === "waiting";
   const ownsTicket = ticket?.status === "assigned" && !!ticket.assignee_id && ticket.assignee_id === feed.list?.staff_id;
+  const assistantKey = JSON.stringify([ticket?.assignee_id, ticket?.id, ticket?.assigned_at,
+    ticket?.messages.at(-1)?.id, ticket?.refund?.status]);
   const canRequestRefund = ownsTicket && !!ticket.order_id && !ticket.refund
     && ticket.refund_supported === true;
 
@@ -86,7 +91,7 @@ export function SupportQueueView() {
           <TicketList tickets={feed.list?.tickets ?? []} selectedId={selectedId} onSelect={select} page={page} onPage={setPage} />
         </fieldset>
       </aside>
-      <section className="panel ticket-detail" aria-label="工单详情">
+      <section className={`panel ticket-detail${ownsTicket ? " with-assistant" : ""}`} aria-label="工单详情">
         <div className="panel-head">
           <h2>{ticket?.title ?? "工单详情"}</h2>
           {ticket && <TicketStatusLabel status={ticket.status} />}
@@ -125,10 +130,17 @@ export function SupportQueueView() {
               </div>
             )}
             {ownsTicket && (
+              <TicketAssistant key={assistantKey} cacheKey={assistantKey} cache={suggestions} ticket={ticket}
+                draft={draft} busy={busy} onAdopt={text => {
+                  setDraft(text);
+                  composer.current?.focus();
+                }} />
+            )}
+            {ownsTicket && (
               <form className="ticket-composer" onSubmit={send}>
                 <label className="field">
                   <span>人工回复</span>
-                  <textarea rows={3} maxLength={4000} required value={draft} disabled={busy}
+                  <textarea ref={composer} rows={3} maxLength={4000} required value={draft} disabled={busy}
                     onChange={event => setDraft(event.target.value)} />
                 </label>
                 <div className="ticket-actions">

@@ -57,6 +57,51 @@ def wait_for_ticket(client, ticket_id, predicate):
     pytest.fail("The ticket did not reach the expected state.")
 
 
+def test_ticket_assist_guards_and_local_fallback(portal, monkeypatch):
+    monkeypatch.setattr("backend.app.services.ticket_assistant.config.mock_mode", True)
+    monkeypatch.setattr("backend.app.services.ticket_assistant.current_model_connection", lambda: None)
+    tid = create_ticket(portal, "物流一直没更新，请帮忙核实快递单号")["id"]
+    url = f"/api/support/tickets/{tid}/assist"
+    assert portal.post(url, json={"message_id": 1, "tone": "standard"}, headers=AGENT).status_code == 409
+    assert portal.post(url, json={"message_id": 1, "tone": "standard"}, headers=OUTSIDER).status_code == 404
+    assert portal.post(url, json={"message_id": 1, "tone": "standard"}, headers=CUSTOMER).status_code == 401
+    claimed = portal.post(f"/api/support/tickets/{tid}/claim", headers=AGENT).json()
+    mid = claimed["messages"][-1]["id"]
+    assert portal.post(url, json={"message_id": mid, "tone": "standard"}, headers=TEAMMATE).status_code == 409
+    assert portal.post(url, json={"message_id": mid + 1, "tone": "standard"}, headers=AGENT).status_code == 409
+    assert portal.post(url, json={"message_id": mid, "tone": "standard", "extra": 1}, headers=AGENT).status_code == 422
+    before = portal.get(f"/api/support/tickets/{tid}", headers=AGENT).json()
+    res = portal.post(url, json={"message_id": mid, "tone": "warm", "draft": "正在核实物流"}, headers=AGENT)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["message_id"] == mid and body["source"] == "local"
+    assert body["intent"] == "物流查询"
+    assert body["summary"] and body["intent"] and body["sentiment"] and body["reply"]
+    assert isinstance(body["steps"], list) and isinstance(body["cautions"], list)
+    assert portal.get(f"/api/support/tickets/{tid}", headers=AGENT).json() == before
+    assert portal.post(f"/api/support/tickets/{tid}/close", headers=AGENT).status_code == 200
+    assert portal.post(url, json={"message_id": mid, "tone": "brief"}, headers=AGENT).status_code == 409
+
+
+def test_ticket_assist_conflict_when_closed_during_generation(portal, monkeypatch):
+    from backend.app.repositories import tickets as ticket_repo
+
+    tid = create_ticket(portal, "包裹签收异常，请尽快处理")["id"]
+    mid = portal.post(f"/api/support/tickets/{tid}/claim", headers=AGENT).json()["messages"][-1]["id"]
+
+    async def fake_generate(ticket, tone, draft):
+        await asyncio.to_thread(ticket_repo.close_ticket, ticket["id"], frozenset({ACCOUNT}), "support-agent")
+        return {}
+
+    monkeypatch.setattr("backend.app.services.ticket_assistant.generate", fake_generate)
+    res = portal.post(
+        f"/api/support/tickets/{tid}/assist",
+        json={"message_id": mid, "tone": "standard"},
+        headers=AGENT,
+    )
+    assert res.status_code == 409
+
+
 def test_customer_and_agent_complete_ticket_lifecycle(portal):
     ticket = create_ticket(portal)
     ticket = wait_for_ticket(portal, ticket["id"], lambda current: len(current["messages"]) == 2)
