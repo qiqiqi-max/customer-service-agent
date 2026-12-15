@@ -28,6 +28,8 @@ export function DeskView(props: {
   resultCards: ResultCard[];
   selectedFunctions: Set<string>;
   selectedProducts: Set<string>;
+  streamStopped: string | null;
+  streamText: string;
   onCloseContext: () => void;
   onDraftChange: (value: string) => void;
   onOpenConversation: (id: string) => void;
@@ -45,7 +47,7 @@ export function DeskView(props: {
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = hasConversation ? list.scrollHeight : 0;
-  }, [props.messages, props.isSending, hasConversation]);
+  }, [props.messages, props.streamText, props.streamStopped, props.isSending, hasConversation]);
 
   function insertPrompt(prompt: string) {
     props.onPrompt(prompt);
@@ -193,7 +195,13 @@ export function DeskView(props: {
               {commonQuestions}
             </section>
           )}
-          {props.isSending && (
+          {props.streamText && (
+            <div className="msg is-assistant">
+              <span className="msg-role">助手</span>
+              <div className="bubble" aria-label="正在生成的回复">{props.streamText}</div>
+            </div>
+          )}
+          {props.isSending && !props.streamText && (
             <div className="msg is-assistant">
               <span className="msg-role">助手</span>
               <div className="bubble" aria-label="正在生成回复">
@@ -201,6 +209,7 @@ export function DeskView(props: {
               </div>
             </div>
           )}
+          {props.streamStopped && <p className="msg-notice">{props.streamStopped}</p>}
         </div>
 
         {composer}

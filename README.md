@@ -310,7 +310,7 @@ http://127.0.0.1:8090/ready
 
 - `GET /ready`：服务就绪检查。
 - `GET /api/products`：商品列表。
-- `POST /api/chat`：工作台对话。
+- `POST /api/chat`：工作台对话。默认返回 JSON；传 `stream: true` 时返回 NDJSON 增量流（`delta`、`done`、`error`），前端中断后保留已收到内容且不会自动重试。
 - `GET /api/conversations`：会话列表。
 - `GET /api/conversations/{conversation_id}`：会话详情。
 - `GET /api/conversations/{conversation_id}/tool-calls`：工具调用轨迹。

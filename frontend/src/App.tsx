@@ -9,6 +9,7 @@ import { botUsageToInsights, collectInsights, updateRefundResult } from "./lib/i
 import { useMediaQuery } from "./lib/useMediaQuery";
 import type {
   ChatMessage,
+  ChatResponse,
   ConversationSummary,
   ExecutionRecord,
   FAQCandidateRecord,
@@ -60,6 +61,11 @@ export function App({ staff, onLogout, onPassword }: { staff: Staff; onLogout: (
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [isSending, setIsSending] = useState(false);
+  const [streamText, setStreamText] = useState("");
+  const [streamStopped, setStreamStopped] = useState<string | null>(null);
+  const streamRequest = useRef<AbortController | null>(null);
+  const streamFrame = useRef<number | null>(null);
+  const streamDraft = useRef("");
   const [isOpening, setIsOpening] = useState(false);
   const conversationScope = useRef(0);
   const productsRequest = useRef(0);
@@ -101,6 +107,13 @@ export function App({ staff, onLogout, onPassword }: { staff: Staff; onLogout: (
     refreshHealth();
     loadProducts();
     loadConversations(accountId, 1, conversationPageSize);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      streamRequest.current?.abort();
+      if (streamFrame.current !== null) cancelAnimationFrame(streamFrame.current);
+    };
   }, []);
 
   // The context panel is docked on wide screens and a drawer on narrow ones.
@@ -279,51 +292,70 @@ export function App({ staff, onLogout, onPassword }: { staff: Staff; onLogout: (
     }
 
     const scope = conversationScope.current;
+    const controller = new AbortController();
+    streamRequest.current = controller;
+    streamDraft.current = "";
+    setStreamText("");
+    setStreamStopped(null);
     const userMessage: ChatMessage = { role: "user", content };
     const history = messages.filter((item) => item.role !== "system");
     setMessages((current) => [...current, userMessage]);
     setDraft("");
     setIsSending(true);
 
+    function flushStream() {
+      streamFrame.current = null;
+      if (scope === conversationScope.current) setStreamText(streamDraft.current);
+    }
+    function queueDelta(text: string) {
+      if (scope !== conversationScope.current) return;
+      streamDraft.current += text;
+      if (streamFrame.current === null) streamFrame.current = requestAnimationFrame(flushStream);
+    }
+
+    let response: ChatResponse | undefined;
     try {
-      const payload = await api.chat({
+      response = await api.chat({
         message: content,
         accountId,
         conversationId,
         supportFunctions: selectedFunctionKeys,
         productList: selectedProductNames,
-        history
+        history,
+        signal: controller.signal,
+        onDelta: queueDelta
       });
       if (scope !== conversationScope.current) return;
-      const answer = payload.answer || "后端没有返回内容。";
-      setConversationId(payload.conversation_id ?? conversationId);
-      setMessages((current) => [
-        ...current,
-        {
-          role: "assistant",
-          content: answer,
-          metadata: {
-            bot_usage: payload.bot_usage,
-            conversation_id: payload.conversation_id
-          }
-        }
-      ]);
-      const insights = botUsageToInsights(payload.bot_usage);
-      setExecutionRecords(insights.executions);
-      setResultCards(insights.results);
-      await loadConversations(accountId);
+      setStreamText("");
     } catch (error) {
       if (scope !== conversationScope.current) return;
-      setMessages((current) => [
-        ...current,
-        {
-          role: "system",
-          content: `请求失败：${error instanceof Error ? error.message : "未知错误"}`
-        }
-      ]);
+      setStreamText(streamDraft.current);
+      const reason = error instanceof Error ? error.message : "回复中断，请核对会话记录。";
+      setStreamStopped(streamDraft.current ? `${reason}（已保留收到的内容）` : reason);
     } finally {
-      if (scope === conversationScope.current) setIsSending(false);
+      if (streamRequest.current === controller) {
+        streamRequest.current = null;
+        if (streamFrame.current !== null) cancelAnimationFrame(streamFrame.current);
+        streamFrame.current = null;
+        setIsSending(false);
+      }
     }
+
+    if (!response || scope !== conversationScope.current) return;
+    const answer = response.answer || streamDraft.current || "后端没有返回内容。";
+    setMessages((current) => [
+      ...current,
+      {
+        role: "assistant",
+        content: answer,
+        metadata: { ...response.metadata, bot_usage: response.bot_usage, conversation_id: response.conversation_id }
+      }
+    ]);
+    setConversationId(response.conversation_id ?? conversationId);
+    const insights = botUsageToInsights(response.bot_usage);
+    setExecutionRecords(insights.executions);
+    setResultCards(insights.results);
+    void loadConversations(accountId);
   }
 
   async function handleSummary() {
@@ -430,6 +462,13 @@ export function App({ staff, onLogout, onPassword }: { staff: Staff; onLogout: (
 
   function resetConversation() {
     conversationScope.current++;
+    streamRequest.current?.abort();
+    streamRequest.current = null;
+    if (streamFrame.current !== null) cancelAnimationFrame(streamFrame.current);
+    streamFrame.current = null;
+    streamDraft.current = "";
+    setStreamText("");
+    setStreamStopped(null);
     setConversationId(null);
     setMessages([]);
     setDraft("");
@@ -597,6 +636,8 @@ export function App({ staff, onLogout, onPassword }: { staff: Staff; onLogout: (
               resultCards={resultCards}
               selectedFunctions={selectedFunctions}
               selectedProducts={selectedProducts}
+              streamStopped={streamStopped}
+              streamText={streamText}
               onCloseContext={() => setContextOpen(false)}
               onDraftChange={setDraft}
               onOpenConversation={(id) => {

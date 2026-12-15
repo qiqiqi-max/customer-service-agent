@@ -243,19 +243,40 @@ async def _generate(request, ticket_id, conversation_id, account_id, trace):
         streamed_text = []
         last_model = None
         final_response = None
+        final_usage = None
+        final_metadata = None
         recorded = False
         try:
-            async for item in stream_openai_compatible_chat(provider_messages, **provider_kwargs):
-                if isinstance(item, ArkChatResponse):
-                    final_response = item
-                    continue
-                last_model = getattr(item, "model", None) or last_model
-                _attach_metadata(item, conversation_id)
-                content_delta = _chunk_content(item)
-                if content_delta:
-                    streamed_text.append(content_delta)
-                yield item
+            async with aclosing(
+                stream_openai_compatible_chat(provider_messages, **provider_kwargs)
+            ) as stream:
+                async for item in stream:
+                    if isinstance(item, ArkChatResponse):
+                        final_response = item
+                        final_usage = getattr(item, "bot_usage", None)
+                        final_metadata = getattr(item, "metadata", None)
+                        continue
+                    last_model = getattr(item, "model", None) or last_model
+                    _attach_metadata(item, conversation_id)
+                    if getattr(item, "bot_usage", None):
+                        final_usage = item.bot_usage
+                    if getattr(item, "metadata", None):
+                        final_metadata = item.metadata
+                    content_delta = _chunk_content(item)
+                    if content_delta:
+                        streamed_text.append(content_delta)
+                    yield item
 
+            if final_response is None:
+                final_response = _text_response(
+                    response_id=None,
+                    model=last_model or "openai-compatible",
+                    text="".join(streamed_text),
+                    bot_usage=final_usage,
+                    conversation_id=conversation_id,
+                )
+            final_response.bot_usage = final_usage
+            final_response.metadata = final_metadata or {"conversation_id": conversation_id}
             _append_action_detail(final_response, action_detail)
             attach_conversation_metadata(final_response, conversation_id)
             recorded = True
@@ -264,14 +285,15 @@ async def _generate(request, ticket_id, conversation_id, account_id, trace):
         finally:
             if not recorded:
                 # Client disconnect or provider error: keep the user message and partial reply.
-                record_chat_turn(
+                await asyncio.to_thread(
+                    record_chat_turn,
                     conversation_id,
                     request,
                     _text_response(
                         response_id=None,
                         model=last_model or "openai-compatible",
                         text="".join(streamed_text),
-                        bot_usage=None,
+                        bot_usage=final_usage,
                         conversation_id=conversation_id,
                     ),
                 )
@@ -291,39 +313,47 @@ async def _generate(request, ticket_id, conversation_id, account_id, trace):
         last_model = endpoint_id
         completed = False
         try:
-            async for resp in llm.astream(
+            async with aclosing(llm.astream(
                 functions=tools,
                 additional_system_prompts=[knowledge_prompt],
                 extra_headers=get_auth_header(),
                 extra_body={"thinking": {"type": "disabled"}},
-            ):
-                if action_detail:
-                    if resp.bot_usage:
-                        resp.merge_bot_usages(BotUsage(action_details=[action_detail]))
-                    else:
-                        resp.bot_usage = BotUsage(action_details=[action_detail])
-                _attach_metadata(resp, conversation_id)
-                if getattr(resp, "bot_usage", None):
-                    last_bot_usage = resp.bot_usage
-                if getattr(resp, "id", None):
-                    last_response_id = resp.id
-                if getattr(resp, "model", None):
-                    last_model = resp.model
-                content_delta = _chunk_content(resp)
-                if content_delta:
-                    streamed_text.append(content_delta)
-                yield resp
+            )) as stream:
+                async for resp in stream:
+                    # Only routing metadata goes on text deltas. Knowledge
+                    # references and tool traces are emitted once, in the
+                    # closing chunk, so clients do not see them repeated.
+                    _attach_metadata(resp, conversation_id)
+                    if getattr(resp, "bot_usage", None):
+                        last_bot_usage = resp.bot_usage
+                    if getattr(resp, "id", None):
+                        last_response_id = resp.id
+                    if getattr(resp, "model", None):
+                        last_model = resp.model
+                    content_delta = _chunk_content(resp)
+                    if content_delta:
+                        streamed_text.append(content_delta)
+                        yield resp
             completed = True
+            final_usage = last_bot_usage.model_copy(deep=True) if last_bot_usage else None
+            if action_detail:
+                if final_usage is None:
+                    final_usage = BotUsage(action_details=[action_detail])
+                else:
+                    final_usage.action_details = [
+                        *(final_usage.action_details or []),
+                        action_detail,
+                    ]
+            final_response = _text_response(
+                response_id=last_response_id,
+                model=last_model,
+                text="",
+                bot_usage=final_usage,
+                conversation_id=conversation_id,
+            )
             if sdk_tool_action.tool_details:
-                final_response = _text_response(
-                    response_id=last_response_id,
-                    model=last_model,
-                    text="".join(streamed_text),
-                    bot_usage=last_bot_usage.model_copy(deep=True) if last_bot_usage else None,
-                    conversation_id=conversation_id,
-                )
                 _append_action_detail(final_response, sdk_tool_action.model_copy(deep=True))
-                yield _final_stream_chunk(final_response)
+            yield _final_stream_chunk(final_response)
         finally:
             # Runs on normal completion, client disconnect (generator close) and
             # upstream errors, so the user message and any partial reply are kept.

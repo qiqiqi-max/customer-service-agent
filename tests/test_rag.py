@@ -189,11 +189,13 @@ class TestDifyKnowledge(unittest.TestCase):
                                 )
 
         self.assertEqual(len(requests), 2)
-        self.assertEqual(
-            requests[0]["url"], "https://api.dify.ai/v1/datasets/product-ds/retrieve"
-        )
-        self.assertEqual(requests[0]["headers"]["Authorization"], "Bearer dify-key")
-        self.assertEqual(requests[0]["body"]["query"], "怎么安装？")
+        self.assertCountEqual([request["url"] for request in requests], [
+            "https://api.dify.ai/v1/datasets/product-ds/retrieve",
+            "https://api.dify.ai/v1/datasets/faq-ds/retrieve",
+        ])
+        for request in requests:
+            self.assertEqual(request["headers"]["Authorization"], "Bearer dify-key")
+            self.assertEqual(request["body"]["query"], "怎么安装？")
         self.assertIn("这是一段 Dify 知识库内容。", prompt)
         self.assertEqual(action.tool_details[0].name, "dify_retrieval")
 

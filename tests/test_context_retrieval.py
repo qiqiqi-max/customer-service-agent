@@ -79,7 +79,14 @@ def test_dify_source_failure_preserves_other_dataset_and_reviewed_faq(monkeypatc
     messages = [*turns("我的备注很长，只想了解 X1"), ArkMessage(role="assistant", content="X2"),
                 ArkMessage(role="system", content="X3"), *turns("那保修多久")]
     reviewed = [{"question": "X1 质保期", "answer": "十二个月"}]
-    with patch.object(rag, "_dify_post_json", side_effect=[failure, valid]) as post, \
+    def retrieve(path, body):
+        if "/faq/" in path:
+            return valid
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    with patch.object(rag, "_dify_post_json", side_effect=retrieve) as post, \
             patch.object(rag, "_search_mysql_faq", return_value=reviewed) as local:
         prompt, _ = rag.retrieval_knowledge(messages, SCOPE)
         assert "保修一年" in prompt and "十二个月" in prompt

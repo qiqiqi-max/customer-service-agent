@@ -45,6 +45,7 @@ class BusinessChatRequest(BaseModel):
     product_list: Optional[List[str]] = None
     history: List[BusinessChatMessage] = Field(default_factory=list)
     model: str = "customer-service-agent"
+    stream: bool = False
 
 
 class QualityCheckRequest(BaseModel):

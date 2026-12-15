@@ -7,7 +7,10 @@ import json
 import logging
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextvars import copy_context
 from pathlib import Path
+from threading import BoundedSemaphore
 from typing import List, Tuple
 
 import backend.config as config
@@ -24,6 +27,11 @@ from volcengine.viking_knowledgebase import VikingKnowledgeBaseService
 from backend.database import account_id_matches, faq_documents, get_engine, init_db
 
 logger = logging.getLogger(__name__)
+# Callers can already occupy the asyncio worker pool. Keep remote I/O separate
+# and bound outstanding jobs even when an HTTP read outlives its request.
+_DIFY_WORKERS = 8
+_dify_pool = ThreadPoolExecutor(max_workers=_DIFY_WORKERS, thread_name_prefix="dify")
+_dify_slots = BoundedSemaphore(_DIFY_WORKERS)
 MOCK_FAQ_DIR = Path(__file__).resolve().parents[2] / "data" / "mock_faq"
 
 try:
@@ -313,19 +321,41 @@ def _retrieve_dify_knowledge(
     query: str, doc_filter: dict,
 ) -> Tuple[str, ActionDetail]:
     account_id = _extract_account_id(doc_filter)
-    chunks = []
+    deadline = monotonic() + config.dify_retrieval_timeout_seconds
+    jobs = {}
+
+    def submit(source, dataset, top_k):
+        if not _dify_slots.acquire(blocking=False):
+            log_event("knowledge.dify_retrieve", level="warning", source=source, ok=False, error_type="Busy")
+            return
+        try:
+            future = _dify_pool.submit(
+                copy_context().run, _safe_dify_retrieve, dataset, query, top_k,
+                account_id=account_id, shared_product_dataset=source == "product", source=source,
+            )
+        except BaseException:
+            _dify_slots.release()
+            raise
+        future.add_done_callback(lambda _: _dify_slots.release())
+        jobs[source] = future
+
     if account_id.strip() and isinstance(query, str) and query.strip():
         product_dataset = config.dify_dataset_id
         faq_dataset = config.dify_faq_dataset_id
         if product_dataset and product_dataset != faq_dataset:
-            chunks.extend(_safe_dify_retrieve(
-                product_dataset, query, min(config.dify_top_k, 5),
-                account_id=account_id, shared_product_dataset=True, source="product",
-            ))
+            submit("product", product_dataset, min(config.dify_top_k, 5))
         if faq_dataset:
-            chunks.extend(_safe_dify_retrieve(
-                faq_dataset, query, config.dify_top_k, account_id=account_id, source="faq",
-            ))
+            submit("faq", faq_dataset, config.dify_top_k)
+    reviewed = _search_mysql_faq(query, doc_filter, reviewed_only=True)
+    done, _ = wait(jobs.values(), timeout=max(0, deadline - monotonic()))
+    chunks = []
+    # Preserve deterministic product/FAQ ordering for equally scored results.
+    for source, future in jobs.items():
+        if future in done:
+            chunks.extend(future.result())
+        else:
+            future.cancel()
+            log_event("knowledge.dify_retrieve", level="warning", source=source, ok=False, error_type="Deadline")
     chunks = select_evidence(
         query if isinstance(query, str) else "", chunks, limit=config.dify_context_limit,
         min_score=max(config.dify_context_min_score,
@@ -341,7 +371,6 @@ def _retrieve_dify_knowledge(
             )
         ],
     )
-    reviewed = _search_mysql_faq(query, doc_filter, reviewed_only=True)
     if reviewed:
         action_detail.tool_details.append(ToolDetail(name="mysql_retrieval", input=query, output=reviewed))
     return (_format_evidence([*reviewed, *chunks]), action_detail)
@@ -521,5 +550,6 @@ def _dify_request_json(method: str, path: str, body: dict | None = None) -> dict
         },
         method=method,
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
+    timeout = config.dify_retrieval_timeout_seconds if path.endswith("/retrieve") else 60
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))

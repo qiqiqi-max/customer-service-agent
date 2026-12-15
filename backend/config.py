@@ -9,6 +9,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 import os
 from pathlib import Path
 
@@ -37,6 +38,9 @@ dify_base_url = os.getenv("DIFY_BASE_URL", "https://api.dify.ai/v1")
 dify_dataset_id = os.getenv("DIFY_DATASET_ID", "")
 dify_faq_dataset_id = os.getenv("DIFY_FAQ_DATASET_ID", "")
 dify_top_k = int(os.getenv("DIFY_TOP_K", "5"))
+dify_retrieval_timeout_seconds = float(os.getenv("DIFY_RETRIEVAL_TIMEOUT_SECONDS", "5"))
+if not math.isfinite(dify_retrieval_timeout_seconds) or dify_retrieval_timeout_seconds <= 0:
+    raise ValueError("DIFY_RETRIEVAL_TIMEOUT_SECONDS must be a positive finite number.")
 dify_context_limit = int(os.getenv("DIFY_CONTEXT_LIMIT", "4"))
 dify_context_min_score = float(os.getenv("DIFY_CONTEXT_MIN_SCORE", "0.45"))
 dify_score_threshold = float(os.getenv("DIFY_SCORE_THRESHOLD", "0"))

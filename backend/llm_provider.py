@@ -189,7 +189,9 @@ async def stream_openai_compatible_chat(
                     streamed.append(text)
                     yield _make_chunk(stream_id, created, selected_model, text)
         finally:
-            response.close()
+            # Closing a streaming response can block on the socket; keep it off
+            # the event loop so completion/failure paths cannot stall the app.
+            await asyncio.to_thread(response.close)
 
         if trace:
             trace.mark("model", round_started, ok=True)
@@ -207,6 +209,16 @@ async def stream_openai_compatible_chat(
         if not tool_calls or not tools or not tool_executor:
             break
 
+        # A provider can send [DONE] even when the last tool arguments were
+        # truncated. Validate the entire round before executing its first call.
+        for call in tool_calls:
+            function = call["function"]
+            try:
+                args = json.loads(function["arguments"] or "{}")
+            except (TypeError, ValueError) as exc:
+                raise ModelProviderError("模型返回的工具参数不完整。") from exc
+            if not isinstance(args, dict) or not isinstance(function["name"], str) or not function["name"].strip():
+                raise ModelProviderError("模型返回的工具参数不完整。")
         provider_messages.append(
             {"role": "assistant", "content": "".join(round_content), "tool_calls": tool_calls}
         )
@@ -423,26 +435,69 @@ def _http_error(settings: dict, exc: urllib.error.HTTPError) -> ModelProviderErr
 
 
 async def _iter_stream_events(response) -> AsyncIterator[dict]:
-    """Yield parsed SSE `data:` payloads until `[DONE]` or end of body.
+    """Yield parsed SSE `data:` payloads from a streaming provider response.
 
-    Each line is read in a worker thread so a slow provider does not block the event loop.
+    Blank lines and comments are skipped by one synchronous read that returns a
+    single data payload, so each ``asyncio.to_thread`` call yields at most one
+    event. A stream is complete only after ``[DONE]`` or after a finish_reason
+    followed by EOF; early EOF, upstream errors, malformed data and read failures
+    are surfaced as fixed, safe ``ModelProviderError`` values.
     """
+    stream_eof = object()
+
+    def read_data_line():
+        # One call consumes exactly one data line, no matter how many blank
+        # lines or comments precede it.
+        while True:
+            raw = response.readline()
+            if not raw:
+                return stream_eof
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line or line.startswith(":"):
+                continue
+            if line.startswith("data:"):
+                return line[len("data:"):].strip()
+
+    saw_finish_reason = False
     while True:
-        raw = await asyncio.to_thread(response.readline)
-        if not raw:
-            return
-        line = raw.decode("utf-8", errors="replace").strip()
-        if not line.startswith("data:"):
-            continue
-        data = line[len("data:"):].strip()
+        try:
+            data = await asyncio.to_thread(read_data_line)
+        except ModelProviderError:
+            raise
+        except Exception as exc:
+            raise ModelProviderError("读取模型流式响应失败，请稍后重试。") from exc
+
+        if data is stream_eof:
+            if saw_finish_reason:
+                return
+            raise ModelProviderError("模型流式响应提前结束，请稍后重试。")
+
         if data == "[DONE]":
             return
+
         try:
             event = json.loads(data)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(event, dict):
-            yield event
+        except (TypeError, ValueError) as exc:
+            raise ModelProviderError("模型服务返回了无法解析的流式响应。") from exc
+
+        if not isinstance(event, dict):
+            raise ModelProviderError("模型服务返回了无法解析的流式响应。")
+        if event.get("error"):
+            raise ModelProviderError("模型服务返回了错误响应，请稍后重试。")
+
+        choices = event.get("choices")
+        if choices is not None and not isinstance(choices, list):
+            raise ModelProviderError("模型服务返回了无效的流式响应。")
+        for choice in choices or []:
+            if not isinstance(choice, dict):
+                raise ModelProviderError("模型服务返回了无效的流式响应。")
+            delta = choice.get("delta")
+            if delta is not None and not isinstance(delta, dict):
+                raise ModelProviderError("模型服务返回了无效的流式响应。")
+            if choice.get("finish_reason"):
+                saw_finish_reason = True
+
+        yield event
 
 
 def _merge_tool_call_deltas(pending: dict[int, dict], deltas: list) -> None:

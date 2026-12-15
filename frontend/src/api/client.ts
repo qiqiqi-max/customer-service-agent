@@ -1,6 +1,5 @@
 import type {
   ChatMessage,
-  ChatResponse,
   ConversationDetail,
   ConversationsResponse,
   FAQCandidateRecord,
@@ -16,6 +15,7 @@ import type {
   ToolCallRecord
 } from "../types";
 import { staffSession } from "./credentials";
+import { readChat } from "./chatStream";
 import type { LoginResult, Staff } from "./credentials";
 import type { ModelConnection, ModelProviderCatalog, ModelTestResult } from "./modelConnection";
 
@@ -35,7 +35,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function fetchResponse(path: string, options: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -60,17 +60,21 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     cache: options.cache
   });
 
-  const text = await response.text();
-  const payload = text ? safeJson(text) : {};
-
   if (!response.ok) {
+    const payload = safeJson(await response.text());
     if (response.status === 401 && session && session === staffSession()) {
       window.dispatchEvent(new Event("csa:expired"));
     }
     throw new ApiError(extractError(payload, response.status, options.customerKey !== undefined), response.status);
   }
 
-  return payload as T;
+  return response;
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await fetchResponse(path, options);
+  const text = await response.text();
+  return (text ? safeJson(text) : {}) as T;
 }
 
 function safeJson(text: string): unknown {
@@ -161,17 +165,21 @@ export const api = {
     request<FAQCandidateRecord>(`/api/faq-candidates/${candidateId}/review`, {
       method: "POST", body: { ...review, account_id: accountId }
     }),
-  chat: (input: {
+  chat: async (input: {
     message: string;
     accountId: string;
     conversationId?: string | null;
     supportFunctions: string[];
     productList: string[];
     history: ChatMessage[];
-  }) =>
-    request<ChatResponse>("/api/chat", {
+    signal: AbortSignal;
+    onDelta: (text: string) => void;
+  }) => {
+    const response = await fetchResponse("/api/chat", {
       method: "POST",
+      signal: input.signal,
       body: {
+        stream: true,
         message: input.message,
         account_id: input.accountId,
         conversation_id: input.conversationId || undefined,
@@ -180,7 +188,9 @@ export const api = {
         history: input.history,
         model: "customer-service-agent"
       }
-    }),
+    });
+    return readChat(response, input.onDelta);
+  },
   summary: (messages: ChatMessage[]) =>
     request<SummaryResponse>("/api/summary", {
       method: "POST",

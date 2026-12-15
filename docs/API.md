@@ -169,6 +169,7 @@ DIFY_BASE_URL=https://api.dify.ai/v1
 DIFY_DATASET_ID=your_product_dataset_id
 DIFY_FAQ_DATASET_ID=your_faq_dataset_id
 DIFY_TOP_K=5
+DIFY_RETRIEVAL_TIMEOUT_SECONDS=5
 DIFY_CONTEXT_MIN_SCORE=0.45
 DIFY_CONTEXT_LIMIT=4
 DIFY_SCORE_THRESHOLD_ENABLED=False
@@ -420,7 +421,8 @@ Request:
       "content": "Previous question"
     }
   ],
-  "model": "customer-service-agent"
+  "model": "customer-service-agent",
+  "stream": false
 }
 ```
 
@@ -448,6 +450,16 @@ Response:
   }
 }
 ```
+
+Set `stream` to `true` to receive newline-delimited JSON (`application/x-ndjson`) from the same chat request. Each line is one of `delta`, `done`, or `error`:
+
+```json
+{"type":"delta","text":"逐步生成的文本"}
+{"type":"done","response":{"conversation_id":"conv_xxx","answer":"完整回复","metadata":{},"bot_usage":null}}
+{"type":"error","message":"回复中断，请核对会话记录。"}
+```
+
+Append each delta and use `done.response.answer` as the final value. If the connection is interrupted, the workbench keeps received partial text and does not automatically retry the business request. The response sets `Cache-Control: no-store` and `X-Accel-Buffering: no`.
 
 ### Staff Access
 
