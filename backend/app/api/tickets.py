@@ -18,6 +18,8 @@ from backend.audit_store import list_pending_faq_work
 from backend.data.refunds import RefundError
 from backend.staff_access import StaffPrincipal, key_digest
 from backend.staff_directory import find_staff
+from backend.staff_login import password_enabled
+from backend.app.core.auth import session_staff
 
 
 class Rating(BaseModel):
@@ -60,7 +62,7 @@ async def customer_account(
     if account_id is None:
         raise HTTPException(401, "客户访问密钥缺失或无效。")
     # Arkitect can forward request headers to its provider. Keep customer credentials local.
-    private_headers = {b"x-customer-key", b"authorization", b"x-api-key"}
+    private_headers = {b"x-customer-key", b"authorization", b"x-api-key", b"x-staff-session", b"cookie"}
     set_headers(Headers(raw=[
         (name, value) for name, value in get_headers().raw
         if name not in private_headers and not name.startswith(b"x-llm-")
@@ -77,7 +79,7 @@ def ticket_router(authenticate_staff) -> APIRouter:
 
     async def staff_only(staff: StaffPrincipal | None = Depends(authenticate_staff)) -> StaffPrincipal:
         if staff is None:
-            raise HTTPException(401, "请在接入配置中填写个人客服密钥。")
+            raise HTTPException(401, "请先登录员工账号。")
         return staff
 
     @router.get("/api/customer/preferences")
@@ -97,10 +99,13 @@ def ticket_router(authenticate_staff) -> APIRouter:
     async def staff_events(request: Request, staff: StaffPrincipal = Depends(staff_only),
                            cursor: int | None = Header(None, alias="Last-Event-ID", ge=0)):
         digest = getattr(request.state, "managed_staff_digest", None)
+        session = getattr(request.state, "staff_session", None)
         def still_authorized():
+            if session:
+                return session_staff(request.app.state.staff_access, session) == (staff, False)
             current = find_staff(digest)
-            return current is not None and current.id == staff.id and current.accounts == staff.accounts
-        return subscribe(staff.accounts, cursor, still_authorized if digest is not None else None)
+            return current == staff and not password_enabled(staff.id)
+        return subscribe(staff.accounts, cursor, still_authorized if session or digest is not None else None)
 
     async def page(ticket_id: str, accounts, before_id, after_id, limit):
         if before_id is not None and after_id is not None:

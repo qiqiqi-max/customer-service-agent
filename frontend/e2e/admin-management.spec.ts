@@ -1,3 +1,4 @@
+import { mockSession } from "./staff";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
@@ -7,10 +8,10 @@ const existing = { id: "agent-a", role: "agent", accounts: ["100000"], enabled: 
 
 test.beforeEach(async ({ page }) => {
   await page.route(url => url.pathname.startsWith("/api/"), route => route.abort());
+  await mockSession(page);
   await page.route("**/health", route => route.fulfill({ json: { status: "ok" } }));
   await page.route("**/api/products", route => route.fulfill({ json: { products: [] } }));
   await page.route("**/api/conversations?*", route => route.fulfill({ json: { conversations: [], total: 0 } }));
-  await page.addInitScript(() => sessionStorage.setItem("csa.apiKey", "current-test-key"));
 });
 
 async function openManagement(page: Page) {
@@ -20,7 +21,7 @@ async function openManagement(page: Page) {
 test("the server's 403 hides staff and import controls", async ({ page }) => {
   await page.route(url => url.pathname === staffPath, route => {
     expect(route.request().method()).toBe("GET");
-    expect(route.request().headers()["x-api-key"]).toBe("current-test-key");
+    expect(route.request().headers()["x-staff-session"]).toBe("current-test-key");
     return route.fulfill({ status: 403, json: { detail: { code: "AdminRequired" } } });
   });
   await page.goto("/");
@@ -78,7 +79,7 @@ test("an admin manages an individual employee and sees only the current key", as
       id: "agent-new", role: "supervisor", accounts: ["200000", "300000"]
     });
     created = true;
-    return route.fulfill({ json: { staff: employee, api_key: "created-test-key" } });
+    return route.fulfill({ json: { staff: employee, temporary_password: "created-test-key" } });
   });
   await page.route(url => url.pathname === staffPath + "/agent-new", route => {
     expect(route.request().method()).toBe("PATCH");
@@ -91,16 +92,16 @@ test("an admin manages an individual employee and sees only the current key", as
     employee = { ...employee, ...data };
     return route.fulfill({ json: { staff: employee } });
   });
-  await page.route(url => url.pathname === staffPath + "/agent-new/rotate-key", route => {
+  await page.route(url => url.pathname === staffPath + "/agent-new/reset-password", route => {
     expect(route.request().method()).toBe("POST");
-    return route.fulfill({ json: { staff: employee, api_key: "rotated-test-key" } });
+    return route.fulfill({ json: { staff: employee, temporary_password: "rotated-test-key" } });
   });
 
   await page.goto("/");
   await openManagement(page);
   await expect(page.getByRole("listitem").filter({ hasText: "agent-a" })).toContainText("100000");
   const create = page.getByRole("region", { name: "新增员工" });
-  await create.getByLabel("员工 ID").fill("agent-new");
+  await create.getByLabel("员工账号").fill("agent-new");
   await create.getByLabel("角色").selectOption("supervisor");
   await create.getByLabel("客户账号范围").fill("200000, 300000\n200000");
   await create.getByRole("button", { name: "创建员工" }).click();
@@ -119,13 +120,13 @@ test("an admin manages an individual employee and sees only the current key", as
   await row.getByRole("button", { name: "启用", exact: true }).click();
   await expect(row).toContainText("已启用");
 
-  await row.getByRole("button", { name: "轮换密钥", exact: true }).click();
-  await row.getByRole("button", { name: "确认轮换" }).click();
+  await row.getByRole("button", { name: "重置密码", exact: true }).click();
+  await row.getByRole("button", { name: "确认重置" }).click();
   await expect(page.getByText("rotated-test-key", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "新员工访问密钥" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "员工临时密码" })).toBeFocused();
   expect(await page.evaluate(() => ({
     local: { ...localStorage }, session: { ...sessionStorage }
-  }))).toEqual({ local: {}, session: { "csa.apiKey": "current-test-key" } });
+  }))).toEqual({ local: {}, session: { "csa.staffSession": "current-test-key" } });
 
   await page.getByRole("navigation").getByRole("button", { name: "客户接待" }).click();
   await openManagement(page);
@@ -135,14 +136,14 @@ test("an admin manages an individual employee and sees only the current key", as
 
 test("a new 403 during an update revokes all management controls and clears the displayed key", async ({ page }) => {
   await page.route(url => url.pathname === staffPath, route => route.fulfill({ json: { staff: [existing] } }));
-  await page.route(url => url.pathname === staffPath + "/agent-a/rotate-key", route =>
-    route.fulfill({ json: { staff: existing, api_key: "temporary-test-key" } }));
+  await page.route(url => url.pathname === staffPath + "/agent-a/reset-password", route =>
+    route.fulfill({ json: { staff: existing, temporary_password: "temporary-test-key" } }));
   await page.route(url => url.pathname === staffPath + "/agent-a", route =>
     route.fulfill({ status: 403, json: { detail: { code: "AdminRequired" } } }));
   await page.goto("/");
   await openManagement(page);
-  await page.getByRole("button", { name: "轮换密钥", exact: true }).click();
-  await page.getByRole("button", { name: "确认轮换" }).click();
+  await page.getByRole("button", { name: "重置密码", exact: true }).click();
+  await page.getByRole("button", { name: "确认重置" }).click();
   await expect(page.getByText("temporary-test-key", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "停用", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("需要管理员权限");

@@ -254,6 +254,66 @@ def custom_headers(**overrides):
     return {**model_headers("custom"), "X-LLM-Base-URL": CUSTOM_URL, **overrides}
 
 
+@pytest.fixture
+def local_manual_urls(monkeypatch):
+    monkeypatch.setattr(config, "custom_llm_base_urls", "")
+    monkeypatch.setattr(config, "custom_llm_manual_urls", True)
+    monkeypatch.setenv("_FAAS_RUNTIME_HOST", "127.0.0.1")
+    monkeypatch.setenv("APP_ENV", "development")
+
+
+def test_manual_address_requires_access_and_uses_public_transport(model_client, local_manual_urls):
+    from backend.llm_provider import _PublicHTTPSHandler
+
+    assert model_client.get("/api/llm/providers").status_code == 401
+    data = model_client.get("/api/llm/providers", headers={"X-API-Key": "business-secret"}).json()
+    assert next(p for p in data["providers"] if p["id"] == "custom")["allow_manual_url"]
+    with patch("urllib.request.build_opener") as opener:
+        opener.return_value.open.return_value = completion()
+        response = model_client.post("/api/llm/test", headers=custom_headers(
+            **{"X-LLM-Base-URL": CUSTOM_URL + "/chat/completions/"},
+        ))
+    assert response.status_code == 200
+    assert isinstance(opener.call_args.args[-1], _PublicHTTPSHandler)
+    assert opener.return_value.open.call_args.args[0].full_url == CUSTOM_URL + "/chat/completions"
+
+
+@pytest.mark.parametrize("profile,host,urls", [
+    ("production", "127.0.0.1", ""),
+    ("development", "0.0.0.0", ""),
+    ("development", "127.0.0.1", "https://approved.example.com/v1"),
+    ("development", "127.0.0.1", "invalid"),
+])
+def test_manual_urls_cannot_override_server_policy(model_client, local_manual_urls, monkeypatch, profile, host, urls):
+    monkeypatch.setenv("APP_ENV", profile)
+    monkeypatch.setenv("_FAAS_RUNTIME_HOST", host)
+    monkeypatch.setattr(config, "custom_llm_base_urls", urls)
+    with patch("urllib.request.build_opener") as opener:
+        assert model_client.post("/api/llm/test", headers=custom_headers()).status_code == 422
+        opener.assert_not_called()
+
+
+@pytest.mark.parametrize("ip", ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "fc00::1", "::ffff:127.0.0.1"])
+def test_manual_url_rejects_mixed_private_dns_results(model_client, local_manual_urls, ip):
+    results = [(0, 0, 0, "", (addr, 443)) for addr in ("8.8.8.8", ip)]
+    with patch("socket.getaddrinfo", return_value=results), patch("socket.create_connection") as connect:
+        response = model_client.post("/api/llm/test", headers=custom_headers())
+    assert response.status_code == 502
+    assert "公网地址" in response.text
+    connect.assert_not_called()
+
+
+def test_manual_url_connects_to_checked_ip_with_original_tls_hostname():
+    from backend.llm_provider import _PublicHTTPSConnection
+
+    conn = _PublicHTTPSConnection("provider.example.com", timeout=60)
+    with patch("socket.getaddrinfo", return_value=[(0, 0, 0, "", ("8.8.8.8", 443))]), \
+            patch("socket.create_connection") as connect, patch.object(conn._context, "wrap_socket") as wrap:
+        conn.connect()
+    connect.assert_called_once_with(("8.8.8.8", 443), 60, None)
+    assert wrap.call_args.kwargs["server_hostname"] == "provider.example.com"
+
+
 @pytest.mark.parametrize("path,body,field", [
     ("/api/llm/test", None, "status"),
     ("/api/chat", {"account_id": "model-ui", "message": "hello", "support_functions": []}, "answer"),

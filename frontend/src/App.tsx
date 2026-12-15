@@ -1,6 +1,7 @@
 import { ConversationList } from "./components/ConversationList";
-import { ChartColumn, ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings, Undo2, UsersRound } from "lucide-react";
+import { CircleUserRound, LogOut, ChartColumn, ClipboardCheck, ClipboardList, Headphones, History, MessageSquareText, PackageCheck, PanelRight, Plus, RotateCcw, Settings, Undo2, UsersRound } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import type { Staff } from "./api/credentials";
 import { api } from "./api/client";
 import type { PendingFaq } from "./api/afterSales";
 import { DEFAULT_ACCOUNT_ID, FUNCTION_LABELS, SCENARIOS } from "./data/workbench";
@@ -37,15 +38,15 @@ const viewItems = [
   { id: "quality", label: "质检复盘", title: "质检复盘", subtitle: "会话质检与知识沉淀", icon: ClipboardCheck },
   { id: "management", label: "员工与业务管理", title: "员工与业务管理", subtitle: "成员权限与商品、订单、物流数据", icon: UsersRound },
   { id: "operations", label: "运营看板", title: "运营看板", subtitle: "服务质量与模型用量", icon: ChartColumn },
-  { id: "settings", label: "接入配置", title: "接入配置", subtitle: "服务与访问权限", icon: Settings }
+  { id: "settings", label: "接入配置", title: "接入配置", subtitle: "统一管理团队使用的大模型", icon: Settings }
 ] as const;
 
 type ViewId = (typeof viewItems)[number]["id"];
 
-export function App() {
+export function App({ staff, onLogout, onPassword }: { staff: Staff; onLogout: () => void; onPassword: () => void }) {
   const [activeView, setActiveView] = useState<ViewId>("desk");
   const [activeScenarioId, setActiveScenarioId] = useState(SCENARIOS[0].id);
-  const [accountId, setAccountId] = useState(DEFAULT_ACCOUNT_ID);
+  const [accountId, setAccountId] = useState(staff.accounts[0] ?? DEFAULT_ACCOUNT_ID);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProducts, setSelectedProducts] = useState<Set<string>>(new Set());
@@ -475,15 +476,6 @@ export function App() {
     setActiveView("quality");
   }
 
-  function handleCredentialsChange(message: string) {
-    clearAccountViews();
-    setProducts([]);
-    setSelectedProducts(new Set());
-    showNotice(message);
-    void loadProducts();
-    void loadConversations(accountId, 1, conversationPageSize);
-  }
-
   function showNotice(message: string) {
     setNotice(message);
     window.setTimeout(() => setNotice(null), 2600);
@@ -496,11 +488,12 @@ export function App() {
           <div className="brand-mark"><Headphones size={21} strokeWidth={1.8} /></div>
           <div>
             <strong>客服中控台</strong>
+            <small className="staff-name" title={staff.id}>{staff.id} · {staff.can_manage ? "管理员" : staff.can_approve_refunds || staff.can_review_faq ? "主管" : "客服"}</small>
           </div>
         </div>
 
         <nav className="nav" aria-label="主导航">
-          {viewItems.map((item) => {
+          {viewItems.filter(item => staff.can_manage || (item.id !== "management" && item.id !== "settings")).map((item) => {
             const Icon = item.icon;
             return (
               <button
@@ -530,6 +523,8 @@ export function App() {
 
         <div className="sidebar-foot">
           <span className={`status-dot is-${health}`}>{healthLabel}</span>
+          <button className="icon-btn" onClick={onPassword} aria-label="修改密码" title={staff.id + " · 修改密码"} type="button"><CircleUserRound size={18} /></button>
+          <button className="icon-btn" onClick={onLogout} aria-label="退出登录" title="退出登录" type="button"><LogOut size={17} /></button>
           <button className="icon-btn" onClick={refreshHealth} title="刷新服务状态" type="button">
             <RotateCcw size={15} />
           </button>
@@ -545,7 +540,7 @@ export function App() {
           <div className="page-actions">
             {activeView === "support" ? (
               <a className="btn" href="/customer" target="_blank" rel="noopener noreferrer">打开客户入口</a>
-            ) : activeView !== "management" && activeView !== "after-sales" && <>
+            ) : activeView !== "settings" && activeView !== "management" && activeView !== "after-sales" && <>
             <label className="account-field" title="客户账号">
               <span>账号</span>
               <input
@@ -666,10 +661,10 @@ export function App() {
             />
           )}
 
-          {activeView === "management" && <AdminManagementView onProductsImported={() => void loadProducts(true)} />}
+          {staff.can_manage && activeView === "management" && <AdminManagementView onProductsImported={() => void loadProducts(true)} />}
           {activeView === "operations" && <OperationsView key={accountId} accountId={accountId} />}
 
-          {activeView === "settings" && <SettingsView onCredentialsChange={handleCredentialsChange} onModelChange={showNotice} />}
+          {staff.can_manage && activeView === "settings" && <SettingsView onModelChange={showNotice} />}
         </div>
       </main>
 

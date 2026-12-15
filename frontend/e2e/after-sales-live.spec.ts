@@ -1,21 +1,12 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
-
-async function signIn(page: Page, key: string) {
-  await page.goto("/workbench");
-  await page.getByRole("navigation").getByRole("button", { name: "接入配置" }).click();
-  await page.getByText("高级设置：后台访问权限", { exact: true }).click();
-  await page.getByPlaceholder("填写管理员提供的后台访问密钥").fill(key);
-  await page.locator(".access-settings").getByRole("button", { name: "保存", exact: true }).click();
-}
+import { signIn, sessionHeaders } from "./staff";
 
 test("assigned staff, supervisor and customer complete a refund and pending FAQ review using MySQL", async ({ page, browser }) => {
   const baseURL = process.env.TICKET_E2E_BASE_URL;
   test.skip(!baseURL, "Requires the application and MySQL test server.");
   test.setTimeout(60_000);
-  const supervisorKey = process.env.TICKET_E2E_STAFF_KEY || "test-ticket-browser-staff";
   const account = process.env.TICKET_E2E_ACCOUNT || "100000";
-  const supervisorHeaders = { "X-API-Key": supervisorKey };
+  const supervisorHeaders = await sessionHeaders(page.request);
   const suffix = String(Date.now());
   const order = "after-sales-order-" + suffix;
   const subject = "售后咨询 " + suffix;
@@ -31,9 +22,10 @@ test("assigned staff, supervisor and customer complete a refund and pending FAQ 
     data: { id: "after-sales-agent-" + suffix, role: "agent", accounts: [account] },
   });
   expect(employee.status()).toBe(201);
-  const agentKey = (await employee.json()).api_key;
+  const agent = "after-sales-agent-" + suffix;
+  const agentHeaders = await sessionHeaders(page.request, agent, (await employee.json()).temporary_password);
   const candidate = await page.request.post("/api/faqs", {
-    headers: { "X-API-Key": agentKey },
+    headers: agentHeaders,
     data: { account_id: account, question, answer: "请联系售后客服处理。", score: 5 },
   });
   expect(candidate.status()).toBe(200);
@@ -53,7 +45,7 @@ test("assigned staff, supervisor and customer complete a refund and pending FAQ 
   const supervisorContext = await browser.newContext({ baseURL });
   try {
     const desk = await staffContext.newPage();
-    await signIn(desk, agentKey);
+    await signIn(desk, agent);
     await desk.getByRole("navigation").getByRole("button", { name: "客服待办" }).click();
     await desk.getByRole("button", { name: new RegExp(subject) }).click();
     await desk.getByRole("button", { name: "认领并接管" }).click();
@@ -63,7 +55,7 @@ test("assigned staff, supervisor and customer complete a refund and pending FAQ 
     await expect(progress.getByText("待审批", { exact: true })).toBeVisible();
 
     const supervisor = await supervisorContext.newPage();
-    await signIn(supervisor, supervisorKey);
+    await signIn(supervisor);
     await supervisor.getByRole("navigation").getByRole("button", { name: "售后待办" }).click();
     const refund = supervisor.getByRole("listitem").filter({ hasText: order });
     await refund.getByRole("button", { name: "批准退款" }).click();

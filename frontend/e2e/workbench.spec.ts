@@ -1,3 +1,4 @@
+import { mockSession, manager } from "./staff";
 import { expect, test } from "@playwright/test";
 
 const refund = { refund_id: "refund-1", order_id: "order-1", status: "pending_approval" };
@@ -7,6 +8,7 @@ const refundUsage = {
 
 test.beforeEach(async ({ page }) => {
   await page.route(url => url.pathname.startsWith("/api/"), route => route.abort());
+  await mockSession(page);
   await page.route("**/health", route => route.fulfill({ json: { status: "ok" } }));
   await page.route("**/api/products", route => route.fulfill({ json: { products: [] } }));
   await page.route("**/api/conversations?*", route => {
@@ -97,7 +99,7 @@ test("changing staff credentials clears prior customer data and pending replies"
   let releaseReply!: () => void;
   const reply = new Promise<void>(resolve => { releaseReply = resolve; });
   await page.route("**/api/conversations?*", route => {
-    if (route.request().headers()["x-api-key"] === "next-staff-key") {
+    if (route.request().headers()["x-staff-session"] === "next-staff-key") {
       return route.fulfill({ status: 403, json: { detail: "AccountAccessDenied" } });
     }
     return route.fallback();
@@ -113,11 +115,13 @@ test("changing staff credentials clears prior customer data and pending replies"
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await sent;
 
-  await page.getByRole("button", { name: "接入配置" }).click();
-  await page.getByText("高级设置：后台访问权限", { exact: true }).click();
-  await page.getByPlaceholder("填写管理员提供的后台访问密钥").fill("next-staff-key");
+  await page.route("**/api/auth/logout", route => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/auth/login", route => route.fulfill({ json: { token: "next-staff-key", staff: manager } }));
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.getByLabel("员工账号").fill("second");
+  await page.getByLabel("密码", { exact: true }).fill("second-password");
   const denied = page.waitForResponse(response => response.url().includes("/api/conversations?") && response.status() === 403);
-  await page.locator(".access-settings").getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "登录", exact: true }).click();
   await denied;
   const finish = page.waitForResponse("**/api/chat");
   releaseReply();

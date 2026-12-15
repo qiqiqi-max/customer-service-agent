@@ -1,4 +1,4 @@
-import { businessKey } from "./credentials";
+import { staffSession } from "./credentials";
 
 // Native EventSource cannot attach the customer/staff credential headers.
 export function subscribeTickets(key: string | null, refresh: () => void) {
@@ -17,7 +17,7 @@ export function subscribeTickets(key: string | null, refresh: () => void) {
     const current = new AbortController();
     controller = current;
     const headers = new Headers({ Accept: "text/event-stream" });
-    if (key === null) headers.set("X-API-Key", businessKey());
+    if (key === null) headers.set("X-Staff-Session", staffSession());
     else headers.set("X-Customer-Key", key);
     if (cursor) headers.set("Last-Event-ID", cursor);
     const path = key === null ? "/api/support/tickets/events" : "/api/customer/tickets/events";

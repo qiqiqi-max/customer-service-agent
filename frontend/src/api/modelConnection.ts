@@ -9,7 +9,9 @@ export type ModelConnection = {
 
 export type ModelProviderCatalog = {
   default_provider: ModelProvider;
-  providers: Array<{ id: ModelProvider; label: string; default_model: string; base_urls?: string[] }>;
+  active?: Omit<ModelConnection, "apiKey"> | null;
+  config_error?: string;
+  providers: Array<{ id: ModelProvider; label: string; default_model: string; base_urls?: string[]; allow_manual_url?: boolean }>;
 };
 
 export type ModelTestResult = {
@@ -19,7 +21,19 @@ export type ModelTestResult = {
   latency_ms: number;
 };
 
-const STORAGE_KEY = "csa.modelConnection";
+export function normalizeBaseUrl(value: string): string | null {
+  const raw = value.trim();
+  const match = /^https:\/\/([a-z0-9.-]+)(?::([1-9]\d{0,4}))?((?:\/[a-z0-9._~-]+)*)\/*$/i.exec(raw);
+  if (!match || raw.length > 512) return null;
+  const host = match[1].toLowerCase();
+  const port = match[2];
+  const path = match[3];
+  if (host.length > 253 || !/\.[a-z][a-z0-9-]*$/.test(host)
+    || host.split(".").some(part => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))
+    || /\.(localhost|local|internal|lan|home)$/.test(host) || Number(port) > 65535
+    || path.split("/").some(part => part === "." || part === "..")) return null;
+  return "https://" + host + (port && port !== "443" ? ":" + port : "") + path.replace(/\/chat\/completions$/, "");
+}
 
 export function validateModelConnection(value: ModelConnection): ModelConnection {
   const normalized = { provider: value.provider, model: value.model.trim(), apiKey: value.apiKey.trim() };
@@ -33,38 +47,9 @@ export function validateModelConnection(value: ModelConnection): ModelConnection
     throw new Error("请填写有效的模型 API Key，不能包含空白或控制字符。");
   }
   if (normalized.provider === "custom") {
-    const baseUrl = value.baseUrl?.trim() ?? "";
-    if (!/^https:\/\/[^\s]+$/.test(baseUrl) || baseUrl.length > 512) {
-      throw new Error("\u8bf7\u9009\u62e9\u540e\u7aef\u5df2\u5141\u8bb8\u7684\u81ea\u5b9a\u4e49\u5730\u5740\u3002");
-    }
+    const baseUrl = normalizeBaseUrl(value.baseUrl ?? "");
+    if (!baseUrl) throw new Error("请填写公网 HTTPS 地址，不能包含密钥、查询参数或片段。");
     return { ...normalized, baseUrl };
   }
   return normalized;
-}
-
-export function loadModelConnection(): ModelConnection | null {
-  try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
-    return raw ? validateModelConnection(JSON.parse(raw)) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveModelConnection(value: ModelConnection): ModelConnection {
-  const normalized = validateModelConnection(value);
-  try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
-  } catch {
-    throw new Error("浏览器无法保存配置，请允许当前页面使用会话存储后重试。");
-  }
-  return normalized;
-}
-
-export function clearModelConnection(): void {
-  try {
-    window.sessionStorage.removeItem(STORAGE_KEY);
-  } catch {
-    throw new Error("浏览器无法清除配置，请关闭当前标签页后重新打开。");
-  }
 }

@@ -10,7 +10,7 @@ ToolExecutor = Callable[[dict], Awaitable[Any]]
 
 def build_openai_tools(functions: list[str] | None) -> list[dict]:
     enabled = set(functions or [])
-    if not enabled:
+    if functions is None:
         enabled = {"order_check", "package_track", "order_refund"}
 
     tools = []

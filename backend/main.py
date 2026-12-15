@@ -45,6 +45,7 @@ from backend.app.api.faq import api_save_faq
 from backend.app.api.history import conversation_detail, conversation_tool_calls, conversations
 from backend.app.api.products import api_products
 from backend.app.api.quality import api_quality_check, api_summary
+from backend.app.api.login import login_router
 from backend.app.core.auth import _key_fingerprint, require_api_key
 from backend.app.providers.responses import _text_response
 from backend.app.schemas.requests import (
@@ -192,6 +193,7 @@ def register_routes(server: BotServer) -> BotServer:
     server.app.add_api_route("/customer", workbench_page, methods=["GET"])
     server.app.include_router(ticket_router(require_api_key))
     server.app.include_router(admin_router(require_api_key))
+    server.app.include_router(login_router())
     if FRONTEND_ASSETS_DIR.exists():
         server.app.mount(
             "/assets",

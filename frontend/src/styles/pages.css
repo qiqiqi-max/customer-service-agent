@@ -387,35 +387,19 @@
   color: var(--danger);
 }
 
+.model-settings fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .model-form-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-
-.access-settings > summary {
-  cursor: pointer;
-  list-style: none;
-}
-
-.access-settings > summary::-webkit-details-marker {
-  display: none;
-}
-
-.access-settings:not([open]) > summary {
-  border-bottom: 0;
-}
-
-.access-settings h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.access-settings[open] .access-chevron {
-  transform: rotate(180deg);
 }
 
 .form-stack {

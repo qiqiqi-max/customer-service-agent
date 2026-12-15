@@ -1,3 +1,4 @@
+import { signIn, sessionHeaders } from "./staff";
 import { expect, test } from "@playwright/test";
 
 test("administrator provisions and revokes staff and imports an order that a customer can link", async ({ page, browser }) => {
@@ -9,21 +10,16 @@ test("administrator provisions and revokes staff and imports an order that a cus
   const product = "验收商品" + suffix;
   const tracking = "review-track-" + suffix;
 
-  await page.goto("/workbench");
-  await page.getByRole("navigation").getByRole("button", { name: "接入配置" }).click();
-  await page.getByText("高级设置：后台访问权限", { exact: true }).click();
-  await page.getByPlaceholder("填写管理员提供的后台访问密钥")
-    .fill(process.env.TICKET_E2E_STAFF_KEY || "test-ticket-browser-staff");
-  await page.locator(".access-settings").getByRole("button", { name: "保存", exact: true }).click();
+  await signIn(page);
   await page.getByRole("navigation").getByRole("button", { name: "员工与业务管理" }).click();
-  await page.getByLabel("员工 ID", { exact: true }).fill(employee);
+  await page.getByLabel("员工账号", { exact: true }).fill(employee);
   await page.getByLabel("客户账号范围", { exact: true }).fill("100000");
   const creation = page.waitForResponse(r => new URL(r.url()).pathname === "/api/admin/staff" && r.request().method() === "POST");
   await page.getByRole("button", { name: "创建员工" }).click();
   const created = await creation;
   expect(created.status()).toBe(201);
   const credentials = await created.json();
-  const issuedKey = { "X-API-Key": credentials.api_key };
+  const issuedKey = await sessionHeaders(page.request, employee, credentials.temporary_password);
   expect((await page.request.get("/api/support/tickets", { headers: issuedKey })).status()).toBe(200);
 
   const imported = {

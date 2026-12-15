@@ -1,6 +1,5 @@
 import type { RefundAction, RefundStatus } from "../types";
 import { api, request } from "./client";
-import { businessKey } from "./credentials";
 
 export type CustomerRefund = {
   id: string;
@@ -50,7 +49,7 @@ export const afterSalesApi = {
       { signal, cache: "no-store" }
     ),
   actOnRefund: (refund: RefundCase, action: RefundAction) =>
-    api.refundAction(refund.id, action, refund.account_id, businessKey()),
+    api.refundAction(refund.id, action, refund.account_id),
   reviewFailure: (refundId: string, note: string) =>
     request<{ refund: RefundCase }>(`${queuePath}/refunds/${encodeURIComponent(refundId)}/review-failure`, {
       method: "POST", body: { note }

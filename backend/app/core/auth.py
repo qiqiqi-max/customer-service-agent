@@ -7,11 +7,23 @@ from arkitect.types.llm.model import ArkChatRequest
 from arkitect.utils.context import get_headers, set_headers
 from backend.config import api_keys, refund_approver_keys
 from backend.conversation_store import is_managed_conversation
+from backend.staff_login import password_enabled, session_info
 from backend.staff_directory import find_staff, is_managed_key
 from fastapi import Depends, HTTPException, Header, Query, Request
 from backend.staff_access import StaffPrincipal, key_digest, require_account_access
 from starlette.datastructures import Headers
 from typing import Optional
+
+
+def session_staff(staff_access, token: str):
+    info = session_info(token)
+    if not info or not staff_access:
+        return None
+    identity = bytes.fromhex(info["identity"])
+    principal = staff_access.get(identity) or find_staff(identity)
+    if not principal or principal.id != info["staff_id"]:
+        return None
+    return principal, info["must_change"]
 
 
 async def require_api_key(
@@ -22,33 +34,44 @@ async def require_api_key(
     token = _request_token(x_api_key, authorization)
     staff_access = getattr(request.app.state, "staff_access", None) if request is not None else None
     if staff_access is not None:
-        if not token:
-            raise _unauthorized()
-        digest = key_digest(token)
-        if digest in getattr(request.app.state, "customer_access", {}):
-            raise _unauthorized()
-        staff = staff_access.get(digest)
-        if staff is None:
-            staff = await asyncio.to_thread(find_staff, digest)
-            if staff is not None:
-                request.state.managed_staff_digest = digest
-        if staff is None:
-            raise _unauthorized()
+        session = request.headers.get("X-Staff-Session")
+        digest = key_digest(token) if token else None
+        if session:
+            resolved = await asyncio.to_thread(session_staff, staff_access, session)
+            if not resolved:
+                raise _unauthorized()
+            staff, must_change = resolved
+            if must_change and request.url.path not in {"/api/auth/me", "/api/auth/password", "/api/auth/logout"}:
+                raise HTTPException(403, "请先修改初始密码。")
+            request.state.must_change = must_change
+            request.state.staff_session = session
+        else:
+            if digest is None:
+                raise _unauthorized()
+            if digest in getattr(request.app.state, "customer_access", {}):
+                raise _unauthorized()
+            staff = staff_access.get(digest)
+            if staff is None:
+                staff = await asyncio.to_thread(find_staff, digest)
+                if staff is not None:
+                    request.state.managed_staff_digest = digest
+            if staff is None or await asyncio.to_thread(password_enabled, staff.id):
+                raise _unauthorized()
         request.state.staff = staff
         # Arkitect can reuse incoming headers for model requests.
-        private_headers = {b"x-api-key"}
+        private_headers = {b"x-api-key", b"x-staff-session", b"x-customer-key", b"cookie"}
         bearer = _bearer_token(authorization)
         if bearer:
             bearer_digest = key_digest(bearer)
             if (
-                bearer_digest == digest
+                session or bearer_digest == digest
                 or bearer_digest in staff_access
                 or bearer_digest in getattr(request.app.state, "customer_access", {})
                 or await asyncio.to_thread(is_managed_key, bearer_digest)
             ):
                 private_headers.add(b"authorization")
         set_headers(Headers(raw=[
-            (name, value) for name, value in get_headers().raw if name not in private_headers
+            (name, value) for name, value in get_headers().raw if name not in private_headers and not name.startswith(b"x-llm-")
         ]))
         return staff
 

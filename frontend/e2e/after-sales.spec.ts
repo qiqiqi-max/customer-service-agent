@@ -1,3 +1,4 @@
+import { mockSession } from "./staff";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
@@ -17,6 +18,7 @@ const flags = { can_approve_refunds: true, can_review_faq: true, refund_supporte
 
 test.beforeEach(async ({ page }) => {
   await page.route(url => url.pathname.startsWith("/api/"), route => route.abort());
+  await mockSession(page, "current-staff-key");
   await page.route("**/health", route => route.fulfill({ json: { status: "ok" } }));
   await page.route("**/api/products", route => route.fulfill({ json: { products: [] } }));
   await page.route("**/api/conversations?*", route => route.fulfill({ json: { conversations: [], total: 0 } }));
@@ -43,7 +45,7 @@ test("assigned staff apply with a reason and see the persisted refund after reop
   } }));
   await page.route("**/api/support/tickets/ticket-1/refund", route => {
     expect(route.request().method()).toBe("POST");
-    expect(route.request().headers()["x-api-key"]).toBe("current-staff-key");
+    expect(route.request().headers()["x-staff-session"]).toBe("current-staff-key");
     expect(route.request().postDataJSON()).toEqual({ reason: "客户重复付款" });
     requested = true;
     return route.fulfill({ json: { refund } });
@@ -76,7 +78,7 @@ test("customer sees the current local refund status in the ticket without staff 
   let status = "failed";
   await page.route(url => new RegExp("^/api/customer/tickets/ticket-1(?:/messages)?$").test(url.pathname), route => {
     expect(route.request().headers()["x-customer-key"]).toBe("customer-key");
-    expect(route.request().headers()["x-api-key"]).toBeUndefined();
+    expect(route.request().headers()["x-staff-session"]).toBeUndefined();
     return route.fulfill({ json: {
       ...ticket, has_more: false, assignee_id: undefined,
       refund: { ...refund, status, failure_reason: "仅供内部使用的错误", review_note: "仅供内部使用的复核记录" }
@@ -102,7 +104,7 @@ test("supervisor uses the current staff identity to approve, execute and reject 
     const query = new URL(route.request().url()).searchParams;
     expect(query.get("offset")).toBe("0");
     expect(query.get("limit")).toBe("20");
-    expect(route.request().headers()["x-api-key"]).toBe("current-staff-key");
+    expect(route.request().headers()["x-staff-session"]).toBe("current-staff-key");
     const active = query.get("status") === "active";
     const refunds = [
       { ...refund, status: first },
@@ -113,7 +115,7 @@ test("supervisor uses the current staff identity to approve, execute and reject 
   await page.route("**/api/refunds/refund-*/*", route => {
     const action = new URL(route.request().url()).pathname.split("/").slice(-2).join("/");
     expect(route.request().method()).toBe("POST");
-    expect(route.request().headers()["x-api-key"]).toBe("current-staff-key");
+    expect(route.request().headers()["x-staff-session"]).toBe("current-staff-key");
     expect(route.request().postDataJSON()).toEqual({ account_id: "customer-9" });
     if (action === "refund-1/approve") first = "approved";
     else if (action === "refund-1/execute") first = "executed";

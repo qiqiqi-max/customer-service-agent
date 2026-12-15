@@ -15,19 +15,16 @@ import type {
   SummaryResponse,
   ToolCallRecord
 } from "../types";
-import { approverKeyOrFallback, businessKey } from "./credentials";
-import { loadModelConnection } from "./modelConnection";
+import { staffSession } from "./credentials";
+import type { LoginResult, Staff } from "./credentials";
 import type { ModelConnection, ModelProviderCatalog, ModelTestResult } from "./modelConnection";
 
 type RequestOptions = {
-  method?: "GET" | "POST" | "PATCH";
+  method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
   cache?: RequestCache;
-  /** Overrides the default business key, e.g. with the refund approver key. */
-  apiKey?: string;
   customerKey?: string;
-  useModel?: boolean;
   modelConnection?: ModelConnection;
 };
 
@@ -43,13 +40,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
-  if (options.customerKey !== undefined) {
-    headers["X-Customer-Key"] = options.customerKey;
-  } else {
-    const apiKey = options.apiKey ?? businessKey();
-    if (apiKey) headers["X-API-Key"] = apiKey;
-  }
-  const connection = options.modelConnection ?? (options.useModel ? loadModelConnection() : null);
+  const session = options.customerKey === undefined && path !== "/api/auth/login" ? staffSession() : "";
+  if (options.customerKey !== undefined) headers["X-Customer-Key"] = options.customerKey;
+  else if (session) headers["X-Staff-Session"] = session;
+  const connection = options.modelConnection;
   if (connection) {
     headers["X-LLM-Provider"] = connection.provider;
     headers["X-LLM-Model"] = connection.model;
@@ -70,6 +64,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const payload = text ? safeJson(text) : {};
 
   if (!response.ok) {
+    if (response.status === 401 && session && session === staffSession()) {
+      window.dispatchEvent(new Event("csa:expired"));
+    }
     throw new ApiError(extractError(payload, response.status, options.customerKey !== undefined), response.status);
   }
 
@@ -88,10 +85,11 @@ function extractError(payload: unknown, status: number, customer: boolean): stri
   const code = errorCode(payload);
   if (status === 401) {
     if (customer) return "客户访问密钥缺失或无效。";
-    return "访问密钥缺失或无效，请在「配置」页填写 API 密钥。";
+    if (payload && typeof payload === "object" && "detail" in payload && typeof payload.detail === "string") return payload.detail;
+    return "登录已失效，请重新登录。";
   }
   if (status === 403 && code === "RefundApproverRequired") {
-    return "退款审批需要审批人密钥，请在「配置」页填写。";
+    return "当前账号没有退款审批权限。";
   }
   if (payload && typeof payload === "object") {
     const detail = "detail" in payload ? (payload as { detail?: unknown }).detail : undefined;
@@ -120,8 +118,17 @@ function errorCode(payload: unknown): string | undefined {
 }
 
 export const api = {
+  login: (username: string, password: string) =>
+    request<LoginResult>("/api/auth/login", { method: "POST", body: { username, password } }),
+  me: () => request<Staff>("/api/auth/me", { cache: "no-store" }),
+  logout: () => request("/api/auth/logout", { method: "POST" }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<LoginResult>("/api/auth/password", { method: "POST", body: { current_password, new_password } }),
+  saveModel: (connection: ModelConnection) =>
+    request("/api/llm/config", { method: "PUT", modelConnection: connection }),
+  restoreModel: () => request("/api/llm/config", { method: "DELETE" }),
   modelProviders: () => request<ModelProviderCatalog>("/api/llm/providers"),
-  testModel: (connection: ModelConnection, signal?: AbortSignal) =>
+  testModel: (connection: ModelConnection | undefined, signal?: AbortSignal) =>
     request<ModelTestResult>("/api/llm/test", { method: "POST", modelConnection: connection, signal }),
   health: () => request<HealthResponse>("/health"),
   ready: () => request<HealthResponse>("/ready"),
@@ -164,7 +171,6 @@ export const api = {
   }) =>
     request<ChatResponse>("/api/chat", {
       method: "POST",
-      useModel: true,
       body: {
         message: input.message,
         account_id: input.accountId,
@@ -178,7 +184,6 @@ export const api = {
   summary: (messages: ChatMessage[]) =>
     request<SummaryResponse>("/api/summary", {
       method: "POST",
-      useModel: true,
       body: {
         messages,
         model: "customer-service-agent"
@@ -192,7 +197,6 @@ export const api = {
   ) =>
     request<QualityResponse>("/api/quality-check", {
       method: "POST",
-      useModel: true,
       body: {
         content,
         keywords,
@@ -220,10 +224,9 @@ export const api = {
     }),
   refundDetail: (refundId: string, accountId: string) =>
     request<RefundRecord>(`/api/refunds/${encodeURIComponent(refundId)}?account_id=${encodeURIComponent(accountId)}`),
-  refundAction: (refundId: string, action: RefundAction, accountId: string, apiKey = approverKeyOrFallback()) =>
+  refundAction: (refundId: string, action: RefundAction, accountId: string) =>
     request<RefundRecord>(`/api/refunds/${encodeURIComponent(refundId)}/${action}`, {
       method: "POST",
-      body: { account_id: accountId },
-      apiKey
+      body: { account_id: accountId }
     })
 };

@@ -3,10 +3,31 @@ from uuid import uuid4
 
 from backend.business_services import reset_business_service
 from backend.agent_tools import build_openai_tools, build_tool_executor
+from backend.tools.tools import register_support_functions, support_functions_for_turn
 from tests.fixtures import seed_demo_account
 
 
 class TestAgentTools(unittest.IsolatedAsyncioTestCase):
+    async def test_business_tools_match_across_providers_and_respect_turn_scope(self):
+        for text, functions, portal, expected in [
+            ("查询订单", [], False, []),
+            ("退款需要哪些凭证？", None, False, []),
+            ("How to apply for a refund?", ["order_refund"], False, []),
+            ("退货流程是什么？顺便查一下订单物流。", None, False, ["order_check", "pack_track"]),
+            ("退货需要什么材料？请查订单状态。", None, False, ["order_check"]),
+            ("查这个订单的物流", ["order_check", "package_track"], False, ["order_check", "pack_track"]),
+            ("确认退款", None, True, ["order_check", "pack_track"]),
+        ]:
+            with self.subTest(text=text):
+                enabled = support_functions_for_turn(functions, customer_portal=portal, text=text)
+                sdk, _ = register_support_functions(enabled, [], self.account_id)
+                self.assertEqual([tool.__name__ for tool in sdk], expected)
+                names = [tool["function"]["name"] for tool in build_openai_tools(enabled)]
+                self.assertEqual(names, expected)
+                execute = build_tool_executor(self.account_id, frozenset(names))
+                result = await execute({"function": {"name": "order_refund", "arguments": {}}})
+                self.assertIn("error", result)
+
     async def asyncSetUp(self):
         reset_business_service()
         self.account_id = f"agent_{uuid4().hex}"

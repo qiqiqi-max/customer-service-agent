@@ -43,8 +43,8 @@ function parseAccounts(text: string) {
 
 function permissionMessage(error: unknown) {
   if (!(error instanceof ApiError)) return undefined;
-  if (error.status === 403) return "需要管理员权限。请在「接入配置」填写管理员的后台访问密钥。";
-  if (error.status === 401) return "请先在「接入配置」填写有效的管理员后台访问密钥。";
+  if (error.status === 403) return "需要管理员权限。请使用管理员账号登录。";
+  if (error.status === 401) return "登录已失效，请重新登录。";
 }
 
 export function AdminManagementView({ onProductsImported }: { onProductsImported: () => void }) {
@@ -52,12 +52,12 @@ export function AdminManagementView({ onProductsImported }: { onProductsImported
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [staffError, setStaffError] = useState("");
-  const [issuedKey, setIssuedKey] = useState<{ id: string; value: string } | null>(null);
-  const issuedKeyPanel = useRef<HTMLElement>(null);
+  const [issuedPassword, setIssuedPassword] = useState<{ id: string; value: string } | null>(null);
+  const issuedPasswordPanel = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (issuedKey) issuedKeyPanel.current?.focus();
-  }, [issuedKey]);
+    if (issuedPassword) issuedPasswordPanel.current?.focus();
+  }, [issuedPassword]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -82,7 +82,7 @@ export function AdminManagementView({ onProductsImported }: { onProductsImported
 
   async function runRequest<T>(request: () => Promise<T>): Promise<T> {
     setBusy(true);
-    setIssuedKey(null);
+    setIssuedPassword(null);
     setStaffError("");
     try {
       return await request();
@@ -95,9 +95,9 @@ export function AdminManagementView({ onProductsImported }: { onProductsImported
     }
   }
 
-  async function saveStaff(request: () => Promise<{ staff: StaffMember; api_key?: string }>) {
+  async function saveStaff(request: () => Promise<{ staff: StaffMember; temporary_password?: string }>) {
     try {
-      const { staff: updated, api_key: apiKey } = await runRequest(request);
+      const { staff: updated, temporary_password: temporaryPassword } = await runRequest(request);
       if (!isStaffMember(updated)) throw new Error("服务未返回有效的员工记录。");
       setDirectory(current => {
         if (current.status !== "ready") return current;
@@ -105,7 +105,7 @@ export function AdminManagementView({ onProductsImported }: { onProductsImported
         staff.sort((left, right) => left.id.localeCompare(right.id));
         return { status: "ready", staff };
       });
-      if (apiKey) setIssuedKey({ id: updated.id, value: apiKey });
+      if (temporaryPassword) setIssuedPassword({ id: updated.id, value: temporaryPassword });
       return true;
     } catch (error) {
       setStaffError(error instanceof Error ? error.message : "员工操作失败");
@@ -136,23 +136,23 @@ export function AdminManagementView({ onProductsImported }: { onProductsImported
   }
 
   function startStaffAction() {
-    setIssuedKey(null);
+    setIssuedPassword(null);
     setStaffError("");
   }
 
   return (
     <div className="page">
-      {issuedKey && (
-        <section className="panel panel-body form-stack" aria-label="新员工访问密钥" ref={issuedKeyPanel} tabIndex={-1}>
+      {issuedPassword && (
+        <section className="panel panel-body form-stack" aria-label="员工临时密码" ref={issuedPasswordPanel} tabIndex={-1}>
           <div className="form-stack">
             <div>
-              <h2>新访问密钥</h2>
-              <p className="form-hint">请现在复制并安全交给员工 {issuedKey.id}。关闭后无法查看。</p>
+              <h2>员工临时密码</h2>
+              <p className="form-hint">账号为 {issuedPassword.id}。请将临时密码安全交给员工，首次登录时需修改。关闭后无法再次查看。</p>
             </div>
-            <code className="admin-issued-key">{issuedKey.value}</code>
+            <code className="admin-issued-key">{issuedPassword.value}</code>
           </div>
           <div className="form-actions">
-            <button className="btn" type="button" onClick={() => setIssuedKey(null)}>隐藏密钥</button>
+            <button className="btn" type="button" onClick={() => setIssuedPassword(null)}>隐藏密码</button>
           </div>
         </section>
       )}
@@ -195,7 +195,7 @@ function StaffRow({ staff, busy, onStart, onSave }: {
   staff: StaffMember;
   busy: boolean;
   onStart: () => void;
-  onSave: (request: () => Promise<{ staff: StaffMember; api_key?: string }>) => Promise<boolean>;
+  onSave: (request: () => Promise<{ staff: StaffMember; temporary_password?: string }>) => Promise<boolean>;
 }) {
   const [action, setAction] = useState<"edit" | "rotate" | null>(null);
 
@@ -210,8 +210,8 @@ function StaffRow({ staff, busy, onStart, onSave }: {
     return saved;
   }
 
-  async function rotateKey() {
-    if (await onSave(() => adminApi.rotateStaffKey(staff.id))) setAction(null);
+  async function resetPassword() {
+    if (await onSave(() => adminApi.resetPassword(staff.id))) setAction(null);
   }
 
   return (
@@ -230,7 +230,7 @@ function StaffRow({ staff, busy, onStart, onSave }: {
             {staff.enabled ? "停用" : "启用"}
           </button>
           <button className="btn sm" type="button" disabled={busy} aria-expanded={action === "rotate"}
-            onClick={() => openAction("rotate")}>轮换密钥</button>
+            onClick={() => openAction("rotate")}>重置密码</button>
         </div>
       </div>
       {action === "edit" && (
@@ -238,10 +238,10 @@ function StaffRow({ staff, busy, onStart, onSave }: {
       )}
       {action === "rotate" && (
         <div className="panel-body form-stack">
-          <p className="form-hint">轮换后员工 {staff.id} 的旧访问密钥立即失效。</p>
+          <p className="form-hint">重置后，员工 {staff.id} 的旧密码和现有登录会话立即失效。</p>
           <div className="form-actions">
             <button className="btn sm" type="button" disabled={busy} onClick={() => setAction(null)}>取消</button>
-            <button className="btn primary sm" type="button" disabled={busy} onClick={() => void rotateKey()}>确认轮换</button>
+            <button className="btn primary sm" type="button" disabled={busy} onClick={() => void resetPassword()}>确认重置</button>
           </div>
         </div>
       )}
@@ -275,7 +275,7 @@ function StaffForm({ staff, busy, onCancel, onSave }: {
     <form className="panel-body form-stack" onSubmit={submit}>
       {!staff && (
         <label className="field">
-          <span>员工 ID</span>
+          <span>员工账号</span>
           <input required autoComplete="off" value={id} disabled={busy} onChange={event => setId(event.target.value)} />
         </label>
       )}

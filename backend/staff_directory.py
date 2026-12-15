@@ -7,7 +7,8 @@ import time
 from sqlalchemy import insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from backend.database import account_id_matches, conversations, get_engine, managed_staff, support_tickets
+from backend.database import staff_passwords, account_id_matches, conversations, get_engine, managed_staff, support_tickets
+from backend.staff_login import password_hash, revoke_sessions, set_password
 from backend.staff_access import StaffPrincipal, key_digest
 
 
@@ -40,7 +41,7 @@ def list_staff() -> list[dict]:
         return [_view(row) for row in conn.execute(_public_fields().order_by(managed_staff.c.id)).mappings()]
 
 
-def create_staff(staff_id: str, role: str, accounts: list[str], actor: str) -> tuple[dict, str]:
+def create_staff(staff_id: str, role: str, accounts: list[str], actor: str, password_login: bool = False) -> tuple[dict, str]:
     secret = secrets.token_urlsafe(32)
     now = int(time.time())
     try:
@@ -50,6 +51,10 @@ def create_staff(staff_id: str, role: str, accounts: list[str], actor: str) -> t
                 accounts=_account_json(accounts), enabled=True, created_at=now, created_by=actor,
                 updated_at=now, updated_by=actor,
             ))
+            if password_login:
+                temporary = secrets.token_urlsafe(15)
+                set_password(conn, staff_id, key_digest(secret).hex(), password_hash(temporary), temporary=True)
+                return _get_staff(conn, staff_id), temporary
             return _get_staff(conn, staff_id), secret
     except IntegrityError as exc:
         raise StaffAlreadyExists from exc
@@ -60,6 +65,19 @@ def update_staff(staff_id: str, changes: dict, actor: str) -> dict:
     if "accounts" in values:
         values["accounts"] = _account_json(values["accounts"])
     return _update(staff_id, values, actor)
+
+
+def reset_password(staff_id: str, actor: str) -> tuple[dict, str]:
+    temporary = secrets.token_urlsafe(15)
+    with get_engine().begin() as conn:
+        identity = conn.scalar(select(managed_staff.c.credential_digest).where(
+            account_id_matches(managed_staff.c.id, staff_id)).with_for_update())
+        if not identity:
+            raise StaffNotFound
+        set_password(conn, staff_id, identity, password_hash(temporary), temporary=True)
+        conn.execute(update(managed_staff).where(managed_staff.c.id == staff_id).values(
+            updated_at=int(time.time()), updated_by=actor))
+        return _get_staff(conn, staff_id), temporary
 
 
 def rotate_key(staff_id: str, actor: str) -> tuple[dict, str]:
@@ -73,7 +91,12 @@ def _update(staff_id: str, values: dict, actor: str) -> dict:
             **values, updated_at=int(time.time()), updated_by=actor,
         ))
         staff = _get_staff(conn, staff_id)
+        if "credential_digest" in values:
+            conn.execute(update(staff_passwords).where(staff_passwords.c.staff_id == staff_id).values(
+                identity=values["credential_digest"]))
+            revoke_sessions(conn, staff_id)
         if values.get("enabled") is False:
+            revoke_sessions(conn, staff_id)
             _release_tickets(conn, staff_id)
         elif "accounts" in values:
             _release_tickets(conn, staff_id, staff["accounts"])

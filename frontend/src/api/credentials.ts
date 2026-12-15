@@ -1,62 +1,37 @@
-// Keys live in sessionStorage so they are dropped when the tab closes.
-const API_KEY = "csa.apiKey";
-const APPROVER_KEY = "csa.refundApproverKey";
+const SESSION = "csa.staffSession";
 const CUSTOMER_KEY = "csa.customerKey";
 
-export type Credentials = {
-  apiKey: string;
-  approverKey: string;
+export type Staff = {
+  id: string;
+  accounts: string[];
+  can_manage: boolean;
+  can_approve_refunds: boolean;
+  can_review_faq: boolean;
+  must_change: boolean;
 };
+export type LoginResult = { token: string; staff: Staff };
 
-function read(name: string): string {
+function read(name: string) {
+  try { return sessionStorage.getItem(name) ?? ""; } catch { return ""; }
+}
+
+export function staffSession() { return read(SESSION); }
+export function saveSession(token: string) {
   try {
-    return window.sessionStorage.getItem(name) ?? "";
+    if (token) sessionStorage.setItem(SESSION, token);
+    else sessionStorage.removeItem(SESSION);
   } catch {
-    return "";
+    if (token) throw new Error("请开启浏览器会话存储后登录。");
   }
 }
 
-function write(name: string, value: string) {
+export function clearLegacyCredentials() {
   try {
-    if (value) {
-      window.sessionStorage.setItem(name, value);
-    } else {
-      window.sessionStorage.removeItem(name);
-    }
-  } catch {
-    // Storage can be unavailable (private mode, disabled cookies); requests then go without a key.
-  }
+    for (const key of ["csa.apiKey", "csa.refundApproverKey", "csa.modelConnection"]) sessionStorage.removeItem(key);
+  } catch { /* No session storage available. */ }
 }
 
-export function loadCredentials(): Credentials {
-  return { apiKey: read(API_KEY), approverKey: read(APPROVER_KEY) };
-}
-
-export function saveCredentials(credentials: Credentials) {
-  write(API_KEY, credentials.apiKey.trim());
-  write(APPROVER_KEY, credentials.approverKey.trim());
-}
-
-export function clearCredentials() {
-  saveCredentials({ apiKey: "", approverKey: "" });
-}
-
-export function loadCustomerKey(): string {
-  return read(CUSTOMER_KEY);
-}
-
-export function saveCustomerKey(key: string) {
-  write(CUSTOMER_KEY, key.trim());
-}
-
-/** Key for regular business calls. An approver key is accepted there too. */
-export function businessKey(): string {
-  const { apiKey, approverKey } = loadCredentials();
-  return apiKey || approverKey;
-}
-
-/** Key for approve, reject and execute. A plain API key gets 403 from the server. */
-export function approverKeyOrFallback(): string {
-  const { apiKey, approverKey } = loadCredentials();
-  return approverKey || apiKey;
+export function loadCustomerKey() { return read(CUSTOMER_KEY); }
+export function saveCustomerKey(value: string) {
+  try { sessionStorage.setItem(CUSTOMER_KEY, value.trim()); } catch { /* unavailable */ }
 }

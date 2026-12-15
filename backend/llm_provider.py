@@ -1,6 +1,8 @@
 import asyncio
 import http.client
+import ipaddress
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -18,7 +20,7 @@ from arkitect.types.llm.model import (
     BotUsage,
 )
 from backend.observability import elapsed_ms, log_event, monotonic
-from backend.model_connection import active_provider, connection_settings, current_model_connection
+from backend.model_connection import active_provider, connection_settings, current_model_connection, manual_urls_enabled
 from volcenginesdkarkruntime.types.chat.chat_completion import Choice
 from volcenginesdkarkruntime.types.chat.chat_completion_chunk import Choice as ChunkChoice
 
@@ -309,11 +311,45 @@ class _NoProviderRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _connect_public(address, timeout, source_address):
+    # Resolve once, then connect to a checked numeric address. HTTPS still verifies
+    # the certificate against the original hostname and sends that name in SNI.
+    host, port = address
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    targets = [ipaddress.ip_address(info[4][0]) for info in addresses]
+    if not targets or any(
+        not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_link_local
+        or (ip.version == 6 and (ip.is_site_local or ip.ipv4_mapped or ip.sixtofour or ip.teredo))
+        for ip in targets
+    ):
+        raise ModelProviderError("自定义接口必须解析到公网地址。")
+    for ip in targets:
+        try:
+            return socket.create_connection((str(ip), port), timeout, source_address)
+        except OSError as exc:
+            last_error = exc
+    raise last_error
+
+
+class _PublicHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect_public
+
+
+class _PublicHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PublicHTTPSConnection, req)
+
+
 def _open_provider_request(request, settings):
     if settings.get("provider") != "custom":
         return urllib.request.urlopen(request, timeout=60)
-    # Do not follow redirects or inherit proxy routing for an operator-approved endpoint.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoProviderRedirect())
+    # Neither mode follows redirects or inherits proxy routing.
+    handlers = [urllib.request.ProxyHandler({}), _NoProviderRedirect()]
+    if manual_urls_enabled():
+        handlers.append(_PublicHTTPSHandler())
+    opener = urllib.request.build_opener(*handlers)
     return opener.open(request, timeout=60)
 
 

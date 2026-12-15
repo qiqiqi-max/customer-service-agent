@@ -53,8 +53,11 @@ def admin_router(authenticate_staff) -> APIRouter:
         static = request.app.state.staff_access
         if any(principal.id.casefold() == payload.id.casefold() for principal in static.values()):
             raise HTTPException(status_code=409, detail="此员工 ID 已由服务配置使用。")
-        employee, key = await _directory(staff_directory.create_staff, payload.id, payload.role, payload.accounts, actor.id)
-        return {"staff": employee, "api_key": key}
+        use_password = bool(getattr(request.state, "staff_session", None))
+        employee, key = await _directory(
+            staff_directory.create_staff, payload.id, payload.role, payload.accounts, actor.id, use_password,
+        )
+        return {"staff": employee, ("temporary_password" if use_password else "api_key"): key}
 
     @router.patch("/staff/{staff_id}")
     async def update_employee(staff_id: StaffId, payload: StaffUpdate, actor: StaffPrincipal = Depends(administrator)):
@@ -63,6 +66,11 @@ def admin_router(authenticate_staff) -> APIRouter:
             raise HTTPException(status_code=422, detail="请提交有效的员工变更。")
         employee = await _directory(staff_directory.update_staff, staff_id, changes, actor.id)
         return {"staff": employee}
+
+    @router.post("/staff/{staff_id}/reset-password")
+    async def reset_employee_password(staff_id: StaffId, actor: StaffPrincipal = Depends(administrator)):
+        employee, password = await _directory(staff_directory.reset_password, staff_id, actor.id)
+        return {"staff": employee, "temporary_password": password}
 
     @router.post("/staff/{staff_id}/rotate-key")
     async def rotate_employee_key(staff_id: StaffId, actor: StaffPrincipal = Depends(administrator)):

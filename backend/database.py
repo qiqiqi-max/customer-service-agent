@@ -60,6 +60,32 @@ managed_staff = Table(
 )
 
 
+staff_passwords = Table(
+    "staff_passwords", metadata,
+    Column("staff_id", String(100), primary_key=True),
+    Column("identity", String(64), nullable=False),
+    Column("password_hash", String(200), nullable=False),
+    Column("must_change", Boolean, nullable=False),
+    Column("failures", Integer, nullable=False),
+    Column("blocked_until", BigInteger, nullable=False),
+)
+
+staff_sessions = Table(
+    "staff_sessions", metadata,
+    Column("digest", String(64), primary_key=True),
+    Column("staff_id", String(100), ForeignKey("staff_passwords.staff_id", ondelete="CASCADE"), nullable=False),
+    Column("expires_at", BigInteger, nullable=False, index=True),
+)
+
+shared_model = Table(
+    "shared_model", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("encrypted_config", Text, nullable=False),
+    Column("updated_by", String(100), nullable=False),
+    Column("updated_at", BigInteger, nullable=False),
+)
+
+
 products = Table(
     "products",
     metadata,

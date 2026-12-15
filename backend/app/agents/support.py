@@ -32,10 +32,10 @@ from backend.llm_provider import (
     stream_openai_compatible_chat,
 )
 from backend.mock_agent import make_mock_chat_response, stream_mock_response
-from backend.model_connection import current_model_connection
+from backend.model_connection import current_model_connection, shared_model_context
 from backend.observability import elapsed_ms, log_event, monotonic
 from backend.sdk_tool_trace import capture_sdk_tool_calls
-from backend.tools.tools import FUNCTION_MAP, register_support_functions
+from backend.tools.tools import register_support_functions, reply_rules, support_functions_for_turn
 from typing import AsyncIterable, Union
 from backend.utils import get_auth_header
 from backend.app.agents import memory
@@ -136,9 +136,10 @@ async def _generate(request, ticket_id, conversation_id, account_id, trace):
             yield response
         return
 
-    functions = meta_data.get(
-        "support_functions",
-        [*FUNCTION_MAP],
+    latest = request.messages[-1].content if request.messages else ""
+    functions = support_functions_for_turn(
+        meta_data.get("support_functions"), customer_portal=ticket_id is not None,
+        text=latest if isinstance(latest, str) else "",
     )
     products = meta_data.get("product_list")
     if products is None:
@@ -147,9 +148,8 @@ async def _generate(request, ticket_id, conversation_id, account_id, trace):
     tools, system_prompt = register_support_functions(functions, products, account_id)
     if ticket_id is not None:
         system_prompt = (
-            "你是商家的在线客服。依据知识库与订单、物流查询结果回答客户，"
+            "你是商家的在线客服。依据商品资料及实际查询结果回答客户。"
             "资料不足时说明情况。客户要求人工服务、退款申请或审批时，请引导点击「转人工」。"
-            "请在对话中直接说明处理结果。"
             if language == "zh" else
             "You are the merchant's support agent. Answer with verified knowledge, order and tracking data. "
             "For a refund or a human support request, direct the customer to the handoff button."
@@ -162,6 +162,7 @@ async def _generate(request, ticket_id, conversation_id, account_id, trace):
         trace.mark("memory", memory_started, used=bool(hint))
         if hint:
             system_prompt += "\n" + hint
+    system_prompt += "\n" + reply_rules(language)
     messages = [ArkMessage(role="system", content=system_prompt)]
     messages.extend(request.messages[-memory.WINDOW:])
 
@@ -211,12 +212,12 @@ async def _generate(request, ticket_id, conversation_id, account_id, trace):
         provider_messages = [*messages]
         if knowledge_prompt:
             provider_messages.append(ArkMessage(role="system", content=knowledge_prompt))
+        available_tools = build_openai_tools(functions)
+        allowed = frozenset(item["function"]["name"] for item in available_tools)
         provider_kwargs = {
             "trace": trace,
-            "tools": build_openai_tools(functions),
-            "tool_executor": build_tool_executor(
-                account_id, frozenset({"order_check", "pack_track"}) if ticket_id is not None else None,
-            ),
+            "tools": available_tools,
+            "tool_executor": build_tool_executor(account_id, allowed),
         }
         if not request.stream:
             response = await run_openai_compatible_chat(provider_messages, **provider_kwargs)
@@ -387,7 +388,7 @@ async def generate_ticket_reply(
                   "linked_order_id": order_id,
                   "support_functions": ["package_track", "product_description"]},
     )
-    async with aclosing(support_chat(request, ticket_id=ticket_id)) as replies:
+    async with shared_model_context(), aclosing(support_chat(request, ticket_id=ticket_id)) as replies:
         async for reply in replies:
             if isinstance(reply, ArkChatResponse):
                 return reply

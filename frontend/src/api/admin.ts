@@ -12,7 +12,7 @@ export type StaffMember = {
 
 export type StaffPermissions = Pick<StaffMember, "role" | "accounts">;
 type StaffChange = { staff: StaffMember };
-type IssuedCredential = StaffChange & { api_key: string };
+type IssuedCredential = StaffChange & { temporary_password: string };
 
 export type ImportCounts = {
   products: number;
@@ -29,8 +29,8 @@ export const adminApi = {
     request<IssuedCredential>(staffPath, { method: "POST", body: { id, ...permissions } }),
   updateStaff: (id: string, change: Partial<StaffPermissions & Pick<StaffMember, "enabled">>) =>
     request<StaffChange>(`${staffPath}/${encodeURIComponent(id)}`, { method: "PATCH", body: change }),
-  rotateStaffKey: (id: string) =>
-    request<IssuedCredential>(`${staffPath}/${encodeURIComponent(id)}/rotate-key`, { method: "POST" }),
+  resetPassword: (id: string) =>
+    request<IssuedCredential>(`${staffPath}/${encodeURIComponent(id)}/reset-password`, { method: "POST" }),
   importBusiness: (payload: Record<string, unknown>) =>
     request<ImportCounts>("/api/admin/business/import", { method: "POST", body: payload })
 };

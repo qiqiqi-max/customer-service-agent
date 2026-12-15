@@ -10,6 +10,8 @@
 
 Compose 以同源方式提供前端及 API。需要从其他机器访问时，在服务所在主机配置 HTTPS 反向代理，将请求转发到应用的回环端口。已有本地服务占用 `8090` 时，先在独立环境文件中使用另一个 `APP_PORT`。
 
+使用管理员统一配置时，请在部署前生成独立的 Fernet 密钥，写入 `.env.production` 的 `MODEL_ENCRYPTION_KEY`。所有应用实例使用相同值，单独加密备份。可在已安装项目依赖的环境运行 `uv run --frozen python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`。自定义服务商需加入 `CUSTOM_LLM_BASE_URLS`。未保存界面配置时继续使用环境默认模型。
+
 ## 首次启动
 
 ```sh
@@ -19,6 +21,14 @@ docker compose --env-file .env.production ps
 ```
 
 MySQL 健康后，`migrate` 服务执行 `alembic upgrade head`。迁移成功后启动应用。应用启动时核对数据库迁移版本，运行期间通过 `/ready` 检查数据库连通性。
+
+迁移完成后，用以下命令为环境中定义的管理员设置密码。将 `admin-1` 换成真实 ID，按提示输入至少 12 位密码。恢复该账号密码时也可执行此命令。不要将密码放在命令行参数中。
+
+```sh
+docker compose --env-file .env.production exec app python -m backend.tools.staff_password admin-1
+```
+
+为其他环境账号分别执行同一命令，已设密码的员工不再接受旧密钥登录。新建或迁移数据库中的员工时，在「员工与业务管理」创建员工或重置密码，安全交付一次性显示的临时密码。首次登录须完成改密。升级前先迁移使用旧密钥的客户端，再启用对应账号密码。管理员在「接入配置」保存模型后，后续工作台请求及后台工单都将使用该配置。
 
 确认 `/ready` 返回 `ready`，并分别使用本地管理员、客服、主管和客户配置验收。管理员可登录工作台及打开「员工与业务管理」。客服和客户可查看分配范围内的工单。主管可打开「售后待办」处理退款和知识审核。浏览器与 MySQL 的回归流程见 GitHub Actions 的 `mysql` 任务。
 

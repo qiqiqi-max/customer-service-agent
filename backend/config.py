@@ -37,6 +37,8 @@ dify_base_url = os.getenv("DIFY_BASE_URL", "https://api.dify.ai/v1")
 dify_dataset_id = os.getenv("DIFY_DATASET_ID", "")
 dify_faq_dataset_id = os.getenv("DIFY_FAQ_DATASET_ID", "")
 dify_top_k = int(os.getenv("DIFY_TOP_K", "5"))
+dify_context_limit = int(os.getenv("DIFY_CONTEXT_LIMIT", "4"))
+dify_context_min_score = float(os.getenv("DIFY_CONTEXT_MIN_SCORE", "0.45"))
 dify_score_threshold = float(os.getenv("DIFY_SCORE_THRESHOLD", "0"))
 dify_score_threshold_enabled = os.getenv(
     "DIFY_SCORE_THRESHOLD_ENABLED", "False"
@@ -73,6 +75,7 @@ log_to_stdout = os.getenv("LOG_TO_STDOUT", "False").lower() in (
 )
 llm_provider = os.getenv("LLM_PROVIDER", "volcengine").lower()
 custom_llm_base_urls = os.getenv("CUSTOM_LLM_BASE_URLS", "")
+custom_llm_manual_urls = os.getenv("CUSTOM_LLM_MANUAL_URLS", "").lower() in ("true", "1", "yes")
 deepseek_api_key = os.getenv("DEEPSEEK_API_KEY", "")
 deepseek_base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 deepseek_model = os.getenv("DEEPSEEK_MODEL", "deepseekv4pro")

@@ -15,37 +15,21 @@ If port 8080 is occupied, set `_FAAS_RUNTIME_PORT` before starting the service.
 
 ## Switch LLM Provider
 
-### Configure a model from the workbench
+### Staff sessions and shared model
 
-In **接入配置 → 大模型接入**, select Volcengine, DeepSeek or Zhipu, enter
-the provider's API Key and an available model/access-point ID, then choose
-**保存并使用**. The configuration applies immediately to subsequent chat,
-summary and quality calls in this browser tab. **测试连接** makes a real, short
-model request and reports success or a safe provider error; testing does not
-save the draft. A small provider charge may apply.
+After migration, initialize environment-defined accounts with `python -m backend.tools.staff_password USERNAME` in the server environment. For a local checkout, add `--local`. Password-enabled accounts no longer accept legacy API keys.
 
-Page credentials live in `sessionStorage`. **恢复服务端配置** removes the page
-override; closing the tab also discards it. Existing process/environment
-settings remain the fallback and are never rewritten by this feature.
+- `POST /api/auth/login` accepts JSON with `username` and `password` and returns `token` and `staff`. Send the token in `X-Staff-Session` for subsequent staff requests, including ticket events. Sessions expire after 12 hours.
+- `GET /api/auth/me` returns the current staff ID, account scopes, permission flags and `must_change`.
+- `POST /api/auth/password` takes `current_password` and `new_password` (12–256 characters), revokes prior sessions and returns a fresh login response. Temporary passwords only allow profile, password and logout operations.
+- `POST /api/auth/logout` revokes the current session.
 
-The API exposes:
+Only managers can access model settings in staff mode. The server encrypts the configuration using `MODEL_ENCRYPTION_KEY` (a Fernet key) and applies it to chat, summaries, quality checks, follow-up questions and ticket jobs. Ordinary requests cannot override it.
 
-- `GET /api/llm/providers`: supported providers and suggested model IDs, without server keys.
-- `POST /api/llm/test`: test explicit page credentials; returns `status`, `provider`, `model`, `latency_ms`.
-
-The probe, chat, summary, quality and corresponding legacy model routes accept
-all three headers together: `X-LLM-Provider`, `X-LLM-Model`, `X-LLM-API-Key`.
-The provider is one of `volcengine`, `deepseek`, `zhipu`; only fixed official
-provider URLs are used. Partial/invalid settings return `422`, and provider
-failures return `502` with sanitized messages. Explicit page configuration also
-overrides mock responses. Missing model headers retain the server fallback.
-
-Model credentials are scoped to each request and are not placed in conversation
-metadata. They do not replace the independent `X-API-Key` backend access key or
-refund approver key. Those inputs are under **高级设置：后台访问权限**. The frontend
-attaches model credentials only to model requests, not product, conversation,
-FAQ-save or refund endpoints. Dify and business-provider configuration remains
-server-managed.
+- `GET /api/llm/providers` lists providers, address policy and current model metadata without credentials.
+- `POST /api/llm/test` probes a draft or the saved configuration. A real probe can incur a provider charge.
+- `PUT /api/llm/config` saves a draft. Supply `X-LLM-Provider`, `X-LLM-Model`, `X-LLM-API-Key`, and for custom providers `X-LLM-Base-URL`. Use HTTPS and redact these headers and session tokens in proxy logs.
+- `DELETE /api/llm/config` restores server environment defaults for everyone.
 
 ### Server defaults
 
@@ -181,6 +165,8 @@ DIFY_BASE_URL=https://api.dify.ai/v1
 DIFY_DATASET_ID=your_product_dataset_id
 DIFY_FAQ_DATASET_ID=your_faq_dataset_id
 DIFY_TOP_K=5
+DIFY_CONTEXT_MIN_SCORE=0.45
+DIFY_CONTEXT_LIMIT=4
 DIFY_SCORE_THRESHOLD_ENABLED=False
 DIFY_SCORE_THRESHOLD=0
 ```
@@ -188,6 +174,14 @@ DIFY_SCORE_THRESHOLD=0
 `DIFY_DATASET_ID` is used for product knowledge retrieval. `DIFY_FAQ_DATASET_ID`
 is used for FAQ retrieval. If you only have one Dify dataset, set
 both variables to the same dataset ID.
+
+After ownership checks, the backend ranks product and FAQ excerpts together.
+The default minimum score is 0.45. If the upstream score threshold is enabled,
+the higher of the two thresholds applies. Records without scores need an exact
+phrase or at least two matching terms. The backend skips index entries and
+unmatched model numbers, removes duplicates, and keeps up to four Dify excerpts.
+Locally reviewed FAQs are added separately. The model receives the text, while
+the retrieval trace retains document IDs and scores.
 
 ### Dify document ownership
 
@@ -421,6 +415,13 @@ Request:
 Only `message` is required. If `conversation_id` is omitted, the backend creates
 a new stored conversation.
 
+Omitting `support_functions` enables the default set. Passing `[]` disables
+order, tracking and refund tools. Shipping queries can use `order_check` to
+identify the order. Recognized return policy questions suppress refund requests
+and allow explicitly requested lookups. Customer tickets never expose the
+refund tool. In mock workbench chats, use `confirm refund ORD-2` with an
+existing order ID to submit a request for manual approval.
+
 Response:
 
 ```json
@@ -439,7 +440,7 @@ Response:
 ### Staff Access
 
 Set `STAFF_ACCESS_JSON` to a nonempty JSON array to enable individual credentials.
-The service accepts these credentials through `X-API-Key` or `Authorization: Bearer …`.
+Only legacy accounts without a password accept `X-API-Key` or `Authorization: Bearer …`.
 Each entry grants access to the exact account IDs listed in `accounts`. The two
 optional permission flags default to `false`.
 
@@ -457,20 +458,20 @@ optional permission flags default to `false`.
 
 In this mode, individual credentials replace `API_KEYS` and
 `REFUND_APPROVER_KEYS`. A valid staff key outside its customer scope receives
-`403 AccountAccessDenied`. An approver enters their staff key in the workbench
-approval key field. The backend records the staff ID in refund audit fields.
+`403 AccountAccessDenied`. The active session supplies approval permissions. The backend records the staff ID in refund audit fields.
 The legacy chat API scopes access using `metadata.account_id`.
 
 ### Staff administration and business import
 
-Set `can_manage: true` on a bootstrap staff entry in `STAFF_ACCESS_JSON`. Only this privileged role can use the following endpoints. Issued employee keys are returned only by creation and rotation. Role and account changes take effect on subsequent requests. Tickets outside a modified employee's scope return to the human queue. When a bootstrap administrator is configured, customer scopes can be assigned through the employee directory after startup.
+Set `can_manage: true` on a bootstrap staff entry in `STAFF_ACCESS_JSON`. Only this privileged role can use the following endpoints. Creating an employee in a manager session returns a temporary password once. Role and account changes take effect on subsequent requests. Tickets outside a modified employee's scope return to the human queue. When a bootstrap administrator is configured, customer scopes can be assigned through the employee directory after startup.
 
 | Endpoint | Contract |
 | --- | --- |
 | `GET /api/admin/staff` | List managed staff and their roles, account scopes and enabled status. |
-| `POST /api/admin/staff` | Create using `id`, `role` (`agent` or `supervisor`) and `accounts`. Returns `staff` and `api_key`. |
+| `POST /api/admin/staff` | Create using `id`, `role` (`agent` or `supervisor`) and `accounts`. Returns `staff` and `temporary_password` in session mode. |
 | `PATCH /api/admin/staff/{id}` | Update any of `role`, `accounts` or `enabled`. |
-| `POST /api/admin/staff/{id}/rotate-key` | Issue a fresh key and revoke the previous one. |
+| `POST /api/admin/staff/{id}/reset-password` | Return a temporary password and revoke all sessions. |
+| `POST /api/admin/staff/{id}/rotate-key` | Rotate a legacy integration key. This cannot enable key login for password users. |
 | `POST /api/admin/business/import` | Import a JSON batch into the local MySQL business data source. Returns counts per collection. |
 
 Example import request:

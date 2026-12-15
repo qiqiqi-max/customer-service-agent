@@ -57,17 +57,37 @@
 
 [本地复现指南](docs/README_LOCAL_REPRO.md) · [API 文档](docs/API.md)
 
+## 员工登录与统一模型
+
+工作台使用员工 ID 和密码登录。客户门户仍使用独立的客户凭据。首次安装时，在环境变量 `STAFF_ACCESS_JSON` 中配置一个带 `can_manage: true` 的管理员，并把 `api_key` 换成独立随机值。该值用于绑定原有身份，请保持稳定。数据库迁移完成后，在项目根目录运行以下命令为环境账号设置密码，将 `admin-1` 替换为实际员工 ID。
+
+```powershell
+uv run --frozen python -m backend.tools.staff_password --local admin-1
+```
+
+设置密码后，该账号原有 API 密钥停止接受认证。环境账号可用同一命令恢复密码。管理员在「员工与业务管理」创建员工或为既有员工重置密码，临时密码只显示一次，首次登录必须修改。新密码至少 12 位。连续 5 次登录失败暂停 5 分钟。登录令牌仅保存在当前标签页，12 小时后到期。改密、重置密码和停用账号都会撤销原有会话。
+
+工作台和后台工单默认使用服务器环境中的模型。若要在界面保存统一配置，执行以下命令生成专用加密密钥，保存在服务端 `MODEL_ENCRYPTION_KEY` 中并重启后端。所有实例使用相同的密钥，单独安全备份，丢失后需要重新录入模型凭据。
+
+```powershell
+uv run --frozen python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+管理员在「接入配置」填写服务商、模型 ID 和模型 API Key，测试连接后保存。配置加密存入数据库，对后续聊天、总结、质检、追问和后台工单生效。普通客服无需配置。恢复服务端配置会清除数据库中的覆盖配置。旧版本浏览器里的个人密钥不会自动导入。
+
 ## 自定义模型服务商
 
-由管理员在服务端环境变量或 `.env.local` 配置允许的地址，多个地址用逗号分隔。保存后重启后端：
+本机开发时，在 `.env.local` 设置 `CUSTOM_LLM_MANUAL_URLS=True`，留空 `CUSTOM_LLM_BASE_URLS`，使用 `scripts/start_workbench.ps1` 重启后端。手填公网 HTTPS 地址仅在开发环境且后端绑定 `127.0.0.1` 时开放。连接时会检查域名解析结果，并使用校验过的公网 IP 建立 TLS 连接。
+
+生产环境由管理员在服务端配置允许的地址，多个地址用逗号分隔。只要配置了非空列表，本地也会限制为列表中的地址。保存后重启后端：
 
 ```dotenv
 CUSTOM_LLM_BASE_URLS=https://llm.example.com/v1,https://gateway.example.com/openai/v1
 ```
 
-打开 **接入配置 → 模型服务商 → 自定义服务商**，选择已允许的 Base URL，填入模型 ID 和该服务的 API Key，再点 **测试连接 → 保存并使用**。仅兼容 OpenAI 格式的 Chat Completions 接口，不支持只提供 Responses API 的服务。配置保留在当前标签页，不写入服务端数据库，也不改变客户工单后台模型。
+管理员打开 **接入配置**，选择 **模型服务商 → 自定义服务商**，输入或选择 API Base URL，填入模型 ID 和该服务的 API Key，再点 **测试连接 → 保存并使用**。可粘贴完整的 `/chat/completions` 地址，系统会自动去掉该后缀。仅兼容 OpenAI 格式的 Chat Completions 接口，不支持只提供 Responses API 的服务。
 
-只应允许组织信任的公网 HTTPS 域名：选中后，模型输入及工具上下文可能被发送给该服务商。工作台不能自行添加目的地，自定义请求不跟随重定向、不使用进程的代理环境变量。生产环境仍应限制出站网络访问。
+只应填写组织信任的公网 HTTPS 地址。模型输入及工具上下文可能被发送给该服务商。更改地址会清空表单中的模型密钥。自定义请求不跟随重定向、不使用进程的代理环境变量。生产环境仍应限制出站网络访问。
 
 ## 技术栈
 
@@ -124,15 +144,15 @@ customer-service-agent/
 在 `.env.local` 中配置两个入口的访问密钥。同一个客户账号必须包含在至少一位客服的授权范围中，每位客服使用不同的 ID。下面的值是占位符，使用时替换为两个独立的随机密钥。
 
 ```env
-STAFF_ACCESS_JSON=[{"id":"agent-1","api_key":"replace-with-random-staff-key","accounts":["100000"]}]
+STAFF_ACCESS_JSON=[{"id":"admin-1","api_key":"replace-with-random-staff-key","accounts":["100000"],"can_manage":true}]
 CUSTOMER_ACCESS_JSON=[{"account_id":"100000","api_key":"replace-with-random-customer-key"}]
 ```
 
-启动工作台时运行 `alembic upgrade head`，当前工单迁移版本为 `0012_unify_support_workflows`。客服在「接入配置」填写个人密钥。正式环境使用服务端模型配置和实际业务数据，工单状态和消息保存在同一个数据库。
+启动工作台时运行 `alembic upgrade head`，当前工单迁移版本为 `0013_staff_login_model`。客服使用员工账号和密码登录。正式环境使用服务端模型配置和实际业务数据，工单状态和消息保存在同一个数据库。
 
 ### 员工与业务管理
 
-给 `STAFF_ACCESS_JSON` 中指定的管理员账号加上 `"can_manage":true`，并应用迁移 `0008_managed_staff`。管理员填入个人密钥后可以在「员工与业务管理」创建员工、修改客户权限、停用或启用账号、轮换密钥。普通客服处理授权客户的工单，主管还可以审批退款和审核 FAQ。停用或收回权限后，受影响的工单自动回到人工待办。服务只保存员工密钥的摘要，完整密钥在创建或轮换时显示。通过环境配置的账号在服务端配置文件中维护。
+给 `STAFF_ACCESS_JSON` 中指定的管理员账号加上 `"can_manage":true`，并将数据库迁移至最新版本。管理员登录后可以在「员工与业务管理」创建员工、修改客户权限、停用或启用账号、重置密码。普通客服处理授权客户的工单，主管还可以审批退款和审核 FAQ。停用或收回权限后，受影响的工单自动回到人工待办。服务仅保存加盐密码哈希和会话令牌摘要。通过环境配置的账号在服务端配置文件中维护。
 
 业务数据源为 `mysql` 时，管理员可在同一页面导入商品、订单和物流事件。支持粘贴或上传 JSON，页面内有示例。导入事务会校验订单归属及物流数据的一致性，重复导入相同记录会更新对应数据。 [导入 API 和示例](docs/API.md#staff-administration-and-business-import)
 
@@ -164,9 +184,9 @@ CUSTOMER_ACCESS_JSON=[{"account_id":"100000","api_key":"replace-with-random-cust
 
 如果人工拒绝，申请进入 `rejected`，订单保持原状态；如果执行前未完成人工批准，接口会拒绝执行。执行过程出现业务错误时，应保留失败原因并进入人工处理流程。
 
-批准、拒绝和执行退款需要审批人密钥（`REFUND_APPROVER_KEYS`），普通业务密钥（`API_KEYS`）调用这三个接口会返回 403。配置了 `API_KEYS` 但没有配置审批人密钥时，退款操作对所有调用方关闭；两者都为空时视为本地开发，接口不做鉴权，启动时会输出告警日志。详见 [API.md](docs/API.md#refund-approval-flow)。
+仅在未启用员工身份的旧版 API 模式下，批准、拒绝和执行退款需要审批人密钥（`REFUND_APPROVER_KEYS`），普通业务密钥（`API_KEYS`）调用这三个接口会返回 403。配置了 `API_KEYS` 但没有配置审批人密钥时，退款操作对所有调用方关闭；两者都为空时视为本地开发，接口不做鉴权，启动时会输出告警日志。详见 [API.md](docs/API.md#refund-approval-flow)。
 
-后端开启鉴权后，在工作台「配置」页填写 API 密钥；审批人另外填写审批人密钥。两个密钥都只保存在当前标签页的 `sessionStorage` 中，关闭标签页即清除。
+员工登录后，审批权限取自当前员工身份，无需单独填写审批密钥。
 
 多人使用的环境配置 `STAFF_ACCESS_JSON`，为每位客服绑定独立密钥、可访问的客户账号和审核权限。启用后，退款记录会写入实际客服 ID。详见 [客服身份和授权](docs/API.md#staff-access)。
 
@@ -175,6 +195,10 @@ CUSTOMER_ACCESS_JSON=[{"account_id":"100000","api_key":"replace-with-random-cust
 - MySQL：保存结构化业务数据，包括商品、订单、物流、会话、消息、工具调用、质检记录和 FAQ 候选。
 - Dify：保存可检索的知识库文档，适合放商品说明、售后政策、活动规则和客服问答资料。
 - 当前项目默认可以使用 MySQL 本地数据运行；切到 Dify 时，需要在 `.env.local` 中配置 `KNOWLEDGE_PROVIDER=dify`、`DIFY_API_KEY` 和 Dataset ID。
+
+启用 Dify 后，系统先校验文档归属，再合并商品和 FAQ 的候选片段。默认过滤低于 `DIFY_CONTEXT_MIN_SCORE=0.45` 的结果，按问题相关度排序、去重，最多保留 `DIFY_CONTEXT_LIMIT=4` 条。只含问题标题、关键词的片段会被跳过。问题中有 X1、X2 这类型号时，入选片段须包含对应型号。已审核的本地 FAQ 单独补充，不占这四个名额。
+
+聊天请求省略 `support_functions` 时使用默认功能，传入 `[]` 时关闭订单、物流和退款工具。单独咨询退货流程或凭证时，客服提供办理指引。顾客在工单里要求办理退款时，客服会引导转人工。使用模拟工作台测试退款申请时，核对订单号后输入「确认退款 订单号」，例如「确认退款 ORD-2」。申请需经人工审核。
 
 ## 数据库设计
 
@@ -251,7 +275,7 @@ BUSINESS_DATA_PROVIDER=mysql
 .\scripts\start_workbench.ps1
 ```
 
-启动脚本会加载 `.env.local` 并执行数据库迁移。在 CodeG 终端中只启动后端可用 `.\scripts\start_workbench.ps1 -BackendOnly`，同时启动前后端且不打开浏览器可用 `.\scripts\start_workbench.ps1 -NoBrowser`。后端默认监听本机 8090 端口，修改 `_FAAS_RUNTIME_PORT` 后需重启 Vite 以更新代理。
+启动脚本会加载 `.env.local` 并执行数据库迁移。首次启动后按照「员工登录与统一模型」初始化管理员密码。在 CodeG 终端中只启动后端可用 `.\scripts\start_workbench.ps1 -BackendOnly`，同时启动前后端且不打开浏览器可用 `.\scripts\start_workbench.ps1 -NoBrowser`。后端默认监听本机 8090 端口，修改 `_FAAS_RUNTIME_PORT` 后需重启 Vite 以更新代理。
 
 正式模式的空数据库需要导入实际商品和业务数据，新账号查询订单会返回空列表。
 
@@ -322,7 +346,7 @@ Dify FAQ 通过文档元数据隔离账号：私有文档设置字符串字段 `
 - 多轮会话质检会拒绝未形成完整客户提问和客服回复的会话。
 - 后端健康检查接口可用，`/ready` 会对数据库执行一次真实查询。
 - 商品列表和会话列表接口可用。
-- MySQL 迁移已到 `0012_unify_support_workflows`，空库可以从头执行 `alembic upgrade head`。
+- MySQL 迁移已到 `0013_staff_login_model`，空库可以从头执行 `alembic upgrade head`。
 - MySQL 启动数据脚本支持非破坏式补齐和手动重置。
 
 需要注意：真实 AI 对话依赖有效的模型 API Key、模型名和知识库配置。使用占位环境变量时，`/api/chat` 可能返回模型配置错误，这是预期的配置问题，不是前端或数据库启动问题。

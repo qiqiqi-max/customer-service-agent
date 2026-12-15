@@ -1,10 +1,10 @@
+import { signIn } from "./staff";
 import { expect, test } from "@playwright/test";
 
 test("customer and staff complete an actual persisted support ticket", async ({ page, browser }) => {
   const baseURL = process.env.TICKET_E2E_BASE_URL;
   test.skip(!baseURL, "Requires the ticket test backend and MySQL.");
   const customerKey = process.env.TICKET_E2E_CUSTOMER_KEY || "test-ticket-browser-customer";
-  const staffKey = process.env.TICKET_E2E_STAFF_KEY || "test-ticket-browser-staff";
   const reads: string[] = [];
   page.on("request", request => {
     if (request.method() === "GET" && request.url().includes("/api/customer/tickets")) reads.push(request.url());
@@ -37,11 +37,7 @@ test("customer and staff complete an actual persisted support ticket", async ({ 
   const staff = await browser.newContext({ baseURL });
   try {
     const desk = await staff.newPage();
-    await desk.goto("/workbench");
-    await desk.getByRole("navigation").getByRole("button", { name: "接入配置" }).click();
-    await desk.getByText("高级设置：后台访问权限", { exact: true }).click();
-    await desk.getByPlaceholder("填写管理员提供的后台访问密钥").fill(staffKey);
-    await desk.locator(".access-settings").getByRole("button", { name: "保存", exact: true }).click();
+    await signIn(desk);
     await desk.getByRole("navigation").getByRole("button", { name: "客服待办" }).click();
     await desk.getByRole("button", { name: new RegExp(subject) }).click();
     await desk.getByRole("button", { name: "认领并接管" }).click();

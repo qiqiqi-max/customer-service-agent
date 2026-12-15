@@ -15,6 +15,7 @@ dependencies = [
     "pydantic>=2.13.3",
     "tos>=2.9.0",
     "volcengine>=1.0.226",
+    "cryptography>=44",
 ]
 
 [dependency-groups]
