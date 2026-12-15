@@ -109,6 +109,84 @@ test("ticket assistant keeps the draft private until the owner adopts and sends 
   expect(sent).toBe(0);
 });
 
+test("closed ticket highlights agent risk and previews only the selected question and reply", async ({ page }) => {
+  const messages = [
+    { id: 21, source: "customer", content: "能保证今天收到吗？" },
+    { id: 22, source: "agent", content: "保证今天收到。" },
+    { id: 23, source: "customer", content: "在哪里可以查询物流进度？" },
+    { id: 24, source: "staff", content: "请在订单详情中查看最新物流节点，送达时间以承运方更新为准。" }
+  ].map(m => ({ ...m, created_at: createdAt }));
+  const closed = { ...ticket, status: "closed", title: "查询包裹进度", closed_by: "staff-1", rating: 4 };
+  await page.route("**/api/support/tickets?*", route => route.fulfill({ json: { staff_id: "staff-1", tickets: [closed] } }));
+  await page.route("**/tickets/ticket-1/messages?*", route => route.fulfill({ json: {
+    ...closed, has_more: false, messages: route.request().url().includes("after_id") ? [] : messages
+  } }));
+  await page.route("**/tickets/ticket-1/review", route => route.fulfill({ json: {
+    quality: { counts: { agent: 1, staff: 1 }, hit_count: 1, risk_level: "high",
+      hits: [{ source: "agent", message_id: 22, keyword: "保证", category: "过度承诺" }],
+      suggestions: ["请以承运方记录为准，避免承诺送达时间。"] }, candidate: null
+  } }));
+  await page.route("**/tickets/ticket-1/faq-preview", route => {
+    const pair = route.request().postDataJSON();
+    return route.fulfill({ json: {
+      question: messages.find(m => m.id === pair.question_id)?.content,
+      answer: messages.find(m => m.id === pair.answer_id)?.content
+    } });
+  });
+  await page.route("**/tickets/ticket-1/faq", route => {
+    expect(route.request().postDataJSON()).toEqual({ question_id: 21, answer_id: 24 });
+    return route.fulfill({ json: { id: 7, status: "pending_review" } });
+  });
+  await page.goto("/workbench");
+  await page.getByRole("navigation").getByRole("button", { name: "客服待办" }).click();
+  await page.getByRole("button", { name: "已结单", exact: true }).click();
+  await page.getByRole("button", { name: /查询包裹进度/ }).click();
+  const panel = page.getByRole("region", { name: "工单复盘" });
+  await panel.getByRole("button", { name: /AI #22/ }).click();
+  await expect(page.getByRole("article").filter({ hasText: "保证今天收到。" })).toBeFocused();
+  await panel.getByRole("button", { name: "提取 FAQ" }).click();
+  await expect(panel).toContainText("问：在哪里可以查询物流进度？");
+  if (process.env.REVIEW_PREVIEW) await page.screenshot({ path: "../output/review-desktop.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  if (process.env.REVIEW_PREVIEW) await panel.screenshot({ path: "../output/review-mobile.png" });
+  await panel.getByRole("combobox", { name: "客户问题" }).selectOption("21");
+  await expect(panel).toContainText("答：保证今天收到。");
+  await panel.getByRole("combobox", { name: "客服回复" }).selectOption("24");
+  await expect(panel).toContainText("答：请在订单详情中查看最新物流节点");
+  await panel.getByRole("button", { name: "提交 FAQ 审核" }).click();
+  await expect(panel).toContainText("FAQ #7 · 待审核");
+});
+
+test("customer links a verified order after opening the ticket without losing a draft", async ({ page }) => {
+  let order: string | null = null;
+  const detail = () => ({ ...ticket, order_id: order, has_more: false });
+  await page.route("**/api/customer/tickets?*", route => route.fulfill({ json: { tickets: [detail()] } }));
+  await page.route("**/api/customer/tickets/ticket-1/messages?*", route => route.fulfill({ json: detail() }));
+  await page.route("**/api/customer/tickets/ticket-1/order", route => {
+    expect(route.request().headers()["x-customer-key"]).toBe("customer-key");
+    expect(route.request().headers()["x-staff-session"]).toBeUndefined();
+    const body = route.request().postDataJSON();
+    if (body.order_id !== "order-9") return route.fulfill({ status: 404, json: { detail: "该客户下找不到此订单。" } });
+    order = body.order_id;
+    return route.fulfill({ json: detail() });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/customer");
+  await page.getByLabel("客户消息").fill("补充说明");
+  await page.getByRole("button", { name: "补充关联订单" }).click();
+  const input = page.getByLabel("订单号", { exact: true });
+  await input.fill("wrong");
+  await page.getByRole("button", { name: "确认关联" }).click();
+  await expect(page.getByRole("alert")).toContainText("找不到此订单");
+  await expect(input).toHaveValue("wrong");
+  await input.fill(" order-9 ");
+  await page.getByRole("button", { name: "确认关联" }).click();
+  await expect(page.getByText("关联订单 order-9")).toBeVisible();
+  await expect(page.getByLabel("客户消息")).toHaveValue("补充说明");
+  await expect(input).toHaveCount(0);
+});
+
 async function openAfterSales(page: Page) {
   await page.goto("/workbench");
   await page.getByRole("navigation").getByRole("button", { name: "售后待办" }).click({ timeout: 3000 });

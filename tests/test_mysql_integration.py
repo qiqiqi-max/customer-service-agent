@@ -74,6 +74,41 @@ def test_mysql_migration_preserves_existing_faq_candidates(mysql):
     assert any(fk["referred_table"] == "conversations" for fk in inspect(engine).get_foreign_keys("faq_candidates"))
 
 
+def test_mysql_ticket_order_and_faq_races(mysql, monkeypatch):
+    configure_ticket_access(monkeypatch)
+    seed_demo_account("phase5-mysql")
+    orders = asyncio.run(get_all_orders("phase5-mysql"))
+    from backend.app.repositories import tickets, ticket_reviews
+
+    accounts = frozenset({"phase5-mysql"})
+    tid, question = tickets.create_ticket("phase5-mysql", "物流怎么查？", None)
+    tickets.claim_ticket(tid, accounts, "phase5-owner")
+    barrier = Barrier(2)
+
+    def link(order):
+        barrier.wait(timeout=5)
+        try:
+            tickets.link_order(tid, accounts, "phase5-owner", order["order_id"])
+            return order["order_id"]
+        except tickets.TicketConflict:
+            return None
+
+    with ThreadPoolExecutor(2) as pool:
+        winners = [value for value in pool.map(link, orders[:2]) if value]
+    assert winners == [tickets.get_ticket(tid, accounts)["order_id"]]
+    tickets.add_staff_message(tid, accounts, "phase5-owner", "请查看订单详情。")
+    tickets.close_ticket(tid, accounts, "phase5-owner")
+    answer = tickets.get_ticket(tid, accounts)["messages"][-1]["id"]
+
+    def submit(_):
+        barrier.wait(timeout=5)
+        return ticket_reviews.ticket_faq(tid, accounts, "phase5-owner", question, answer, True)
+
+    with ThreadPoolExecutor(2) as pool:
+        first, second = pool.map(submit, range(2))
+    assert first == second and first["status"] == "pending_review"
+
+
 def test_mysql_concurrent_refund_requests_and_execution(mysql):
     account = "integration-refund"
     seed_demo_account(account)

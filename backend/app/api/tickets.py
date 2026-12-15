@@ -10,6 +10,7 @@ from starlette.datastructures import Headers
 
 from backend.app.agents import memory
 from backend.app.repositories import tickets as ticket_store
+from backend.app.repositories import ticket_reviews
 from backend.app.services import ticket_assistant
 from backend.app.services.ticket_events import subscribe
 from backend.model_connection import use_model_connection
@@ -43,6 +44,17 @@ class NewTicket(TicketMessage):
     order_id: str | None = Field(default=None, min_length=1, max_length=100)
 
 
+class LinkOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    order_id: str = Field(min_length=1, max_length=100)
+
+
+class FAQPair(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question_id: int = Field(strict=True, ge=1)
+    answer_id: int = Field(strict=True, ge=1)
+
+
 class RefundApplication(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reason: str = Field(min_length=1, max_length=500)
@@ -74,6 +86,21 @@ async def customer_account(
 
 def _private_response(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
+
+
+async def _verify_order(account_id: str, order_id: str) -> None:
+    try:
+        order = await get_business_service().get_order(account_id, order_id)
+    except BusinessServiceError as exc:
+        if exc.status_code not in {400, 404}:
+            raise HTTPException(502, "暂时无法验证订单，请稍后再试。") from exc
+        order = None
+    if (
+        not isinstance(order, dict)
+        or str(order.get("order_id", "")) != order_id
+        or ("account_id" in order and str(order["account_id"]) != account_id)
+    ):
+        raise HTTPException(404, "该客户下找不到此订单。")
 
 
 def ticket_router(authenticate_staff) -> APIRouter:
@@ -148,18 +175,7 @@ def ticket_router(authenticate_staff) -> APIRouter:
     @router.post("/api/customer/tickets", status_code=201)
     async def open_ticket(payload: NewTicket, request: Request, account_id: str = Depends(customer_account)):
         if payload.order_id:
-            try:
-                order = await get_business_service().get_order(account_id, payload.order_id)
-            except BusinessServiceError as exc:
-                if exc.status_code not in {400, 404}:
-                    raise HTTPException(502, "暂时无法验证订单，请稍后再试。") from exc
-                order = None
-            if (
-                not isinstance(order, dict)
-                or str(order.get("order_id", "")) != payload.order_id
-                or ("account_id" in order and str(order["account_id"]) != account_id)
-            ):
-                raise HTTPException(404, "该客户下找不到此订单。")
+            await _verify_order(account_id, payload.order_id)
         ticket_id, _ = await _store(ticket_store.create_ticket, account_id, payload.message, payload.order_id)
         request.app.state.ticket_wake.set()
         return await _customer_ticket(ticket_id, account_id)
@@ -205,6 +221,42 @@ def ticket_router(authenticate_staff) -> APIRouter:
         await _store(ticket_store.claim_ticket, ticket_id, staff.accounts, staff.id)
         return await _ticket_snapshot(ticket_id, staff.accounts)
 
+    async def link_order(ticket_id, accounts, staff_id, order_id):
+        ticket = await _store(ticket_store.message_page, ticket_id, accounts, None, None, 1)
+        if staff_id is not None:
+            await _store(ticket_store._require_assignee, ticket, staff_id)
+        if ticket["status"] == "closed":
+            raise HTTPException(409, "已结单，不能再关联订单。")
+        if not ticket["order_id"]:
+            await _verify_order(ticket["account_id"], order_id)
+        return await _store(ticket_store.link_order, ticket_id, accounts, staff_id, order_id)
+
+    @router.post("/api/customer/tickets/{ticket_id}/order")
+    async def customer_link_order(ticket_id: str, payload: LinkOrder, request: Request,
+                                  account_id: str = Depends(customer_account)):
+        if await link_order(ticket_id, frozenset({account_id}), None, payload.order_id):
+            request.app.state.ticket_wake.set()
+        return await _customer_ticket(ticket_id, account_id)
+
+    @router.post("/api/support/tickets/{ticket_id}/order")
+    async def staff_link_order(ticket_id: str, payload: LinkOrder, staff: StaffPrincipal = Depends(staff_only)):
+        await link_order(ticket_id, staff.accounts, staff.id, payload.order_id)
+        return await _ticket_snapshot(ticket_id, staff.accounts)
+
+    @router.get("/api/support/tickets/{ticket_id}/review")
+    async def review(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
+        return await _store(ticket_reviews.read_review, ticket_id, staff.accounts)
+
+    @router.post("/api/support/tickets/{ticket_id}/faq-preview")
+    async def preview_faq(ticket_id: str, payload: FAQPair, staff: StaffPrincipal = Depends(staff_only)):
+        return await _store(ticket_reviews.ticket_faq, ticket_id, staff.accounts, staff.id,
+                            payload.question_id, payload.answer_id, False)
+
+    @router.post("/api/support/tickets/{ticket_id}/faq")
+    async def submit_faq(ticket_id: str, payload: FAQPair, staff: StaffPrincipal = Depends(staff_only)):
+        return await _store(ticket_reviews.ticket_faq, ticket_id, staff.accounts, staff.id,
+                            payload.question_id, payload.answer_id, True)
+
     @router.post("/api/support/tickets/{ticket_id}/assist")
     async def assist(ticket_id: str, request: Request, payload: ticket_assistant.TicketAssistRequest,
                      staff: StaffPrincipal = Depends(staff_only), _connection=Depends(use_model_connection)):
@@ -221,8 +273,8 @@ def ticket_router(authenticate_staff) -> APIRouter:
         if authorized and not await asyncio.to_thread(authorized):
             raise HTTPException(401, "员工登录或权限已变更，请重新登录。")
         current = await snapshot()
-        if current["refund"] != ticket["refund"]:
-            raise HTTPException(409, "退款进度已变化，请刷新后重新生成。")
+        if current["refund"] != ticket["refund"] or current["order_id"] != ticket["order_id"]:
+            raise HTTPException(409, "订单或退款进度已变化，请刷新后重新生成。")
         return suggestion
 
     @router.post("/api/support/tickets/{ticket_id}/messages")

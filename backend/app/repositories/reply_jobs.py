@@ -48,6 +48,15 @@ def cancel(conn, ticket_id):
         log_event("ticket.reply.cancelled", ticket_id=ticket_id, count=result.rowcount)
 
 
+def refresh_order_context(conn, ticket_id):
+    # Invalidate any in-flight lease. Reuse the original message's unique job.
+    stamp = now()
+    conn.execute(update(jobs).where(
+        jobs.c.conversation_id == ticket_id, jobs.c.status.in_(("pending", "running", "retry")),
+    ).values(status="pending", attempts=0, lease_token=None, lease_until=None, last_error=None,
+             available_at=stamp, updated_at=stamp))
+
+
 def enqueue(conn, ticket_id, message_id):
     stamp = now()
     conn.execute(insert(jobs).values(

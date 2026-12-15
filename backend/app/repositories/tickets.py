@@ -10,6 +10,8 @@ from backend.conversation_store import append_message
 from backend.database import account_id_matches, conversations, get_engine, init_db, managed_staff, messages, support_tickets, ticket_ratings
 from backend.app.services.ticket_events import publish
 from backend.app.repositories.reply_jobs import cancel, enqueue, write_transaction
+from backend.app.repositories.reply_jobs import refresh_order_context
+from backend.observability import log_event
 
 
 class TicketNotFound(Exception):
@@ -97,6 +99,30 @@ def add_staff_message(ticket_id: str, accounts: frozenset[str], staff_id: str, c
         _touch(conn, ticket_id)
 
 
+def link_order(ticket_id: str, accounts: frozenset[str], staff_id: str | None, order_id: str) -> bool:
+    with write_transaction() as conn:
+        if staff_id is not None:
+            accounts = _current_staff_scope(conn, accounts, staff_id)
+        ticket = _get_ticket(conn, ticket_id, accounts, lock=True)
+        if staff_id is not None:
+            _require_assignee(ticket, staff_id)
+        if ticket["status"] == "closed":
+            raise TicketConflict("已结单，不能再关联订单。")
+        if ticket["order_id"] == order_id:
+            return False
+        changed = conn.execute(update(support_tickets).where(
+            support_tickets.c.conversation_id == ticket_id,
+            support_tickets.c.order_id.is_(None), support_tickets.c.refund_id.is_(None),
+        ).values(order_id=order_id))
+        if not changed.rowcount:
+            raise TicketConflict("已关联订单或退款申请，不能更换订单。")
+        if ticket["status"] == "open":
+            refresh_order_context(conn, ticket_id)
+        _touch(conn, ticket_id)
+    log_event("ticket.order_linked", ticket_id=ticket_id, actor=staff_id or "customer")
+    return True
+
+
 def request_handoff(ticket_id: str, account_id: str) -> None:
     with write_transaction() as conn:
         ticket = _get_ticket(conn, ticket_id, frozenset({account_id}), lock=True)
@@ -118,12 +144,15 @@ def claim_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> Non
 
 
 def close_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> None:
+    from backend.app.repositories.ticket_reviews import record_review
+
     with write_transaction() as conn:
         accounts = _current_staff_scope(conn, accounts, staff_id)
         ticket = _get_ticket(conn, ticket_id, accounts, lock=True)
         if ticket["status"] == "closed" and ticket["closed_by"] == staff_id:
             return
         _require_assignee(ticket, staff_id)
+        record_review(conn, ticket)
         _update_ticket(conn, ticket_id, status="closed", closed_by=staff_id, closed_at=int(time.time()))
 
 

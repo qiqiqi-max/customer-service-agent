@@ -6,6 +6,7 @@ import { ticketsApi } from "../api/tickets";
 import { RefundProgress } from "../components/RefundProgress";
 import { TicketList, TicketStatusLabel, TicketThread } from "../components/TicketThread";
 import { ReplyPreference } from "../components/ReplyPreference";
+import { OrderLinkForm } from "../components/OrderLinkForm";
 import { useTicketFeed } from "../lib/useTicketFeed";
 
 export function CustomerPortal() {
@@ -103,6 +104,19 @@ function CustomerTickets({ customerKey }: { customerKey: string }) {
     }
   }
 
+  async function linkOrder(id: string) {
+    if (!ticket || busy) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      feed.update(await ticketsApi.customerLinkOrder(customerKey, ticket.id, id));
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "订单关联失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function rate(score: number) {
     if (!ticket || busy) return;
     setBusy(true);
@@ -165,6 +179,9 @@ function CustomerTickets({ customerKey }: { customerKey: string }) {
           </div>
         )}
         {actionError && <p className="ticket-error ticket-inset" role="alert">{actionError}</p>}
+        {ticket && ticket.status !== "closed" && !ticket.order_id && !ticket.refund && (
+          <OrderLinkForm key={ticket.id} busy={busy} onLink={linkOrder} />
+        )}
         {(selectedId === null || (ticket && ticket.status !== "closed")) && (
           <form className="ticket-composer" onSubmit={send}>
             {selectedId === null && (

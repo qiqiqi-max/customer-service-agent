@@ -8,7 +8,7 @@ from backend.conversation_store import get_conversation
 from fastapi import Depends, HTTPException
 from backend.model_connection import use_model_connection
 from backend.quality_inspection import quality_inspection_chat
-from backend.quality_rules import inspect_quality_text
+from backend.quality_rules import inspect_quality_text, inspect_replies
 from backend.staff_access import StaffPrincipal, require_account_access
 from backend.summary import summary_chat
 from typing import Optional
@@ -45,28 +45,18 @@ async def api_quality_check(payload: QualityCheckRequest, staff: StaffPrincipal 
         )
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
-        conversation_lines = [
-            f"{message['role']}: {message['content']}"
-            for message in conversation.get("messages", [])
-            if message.get("role") in {"user", "assistant"}
-        ]
-        if conversation_lines:
-            review_content = "\n".join(conversation_lines)
-
-    if payload.conversation_id:
-        valid_messages = [
-            message for message in review_content.splitlines()
-            if message.strip()
-        ]
-        if not any(line.lower().startswith("user:") for line in valid_messages) or not any(
-            line.lower().startswith("assistant:") for line in valid_messages
-        ):
+        history = [m for m in conversation["messages"] if m["content"].strip()]
+        replies = [m for m in history if m["role"] == "assistant"]
+        if not replies or not any(m["role"] == "user" for m in history):
             raise HTTPException(
                 status_code=400,
                 detail="当前会话尚未形成完整的客户提问和客服回复，暂不支持质检。",
             )
-
-    structured_result = inspect_quality_text(review_content, payload.keywords)
+        # Trust stored roles, not labels embedded in customer text.
+        review_content = "\n".join(m["content"] for m in replies)
+        structured_result = inspect_replies(({**m, "source": "agent"} for m in replies), payload.keywords)
+    else:
+        structured_result = inspect_quality_text(review_content, payload.keywords)
     content = (
         f"【客服会话】\n{review_content}\n\n【质检关键词】\n{payload.keywords}"
         if payload.keywords

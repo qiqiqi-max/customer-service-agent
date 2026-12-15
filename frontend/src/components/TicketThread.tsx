@@ -65,7 +65,8 @@ export function TicketThread({ ticket, older }: { ticket: TicketWindow; older: (
     <div className="ticket-thread" role="log" aria-label="对话消息" ref={log}>
       {ticket.has_more && <button className="btn sm" type="button" onClick={older}>加载更早消息</button>}
       {ticket.messages.map(message => (
-        <article className={`ticket-message is-${message.source}`} key={message.id}>
+        <article className={`ticket-message is-${message.source}`} key={message.id}
+          id={`ticket-message-${message.id}`} tabIndex={-1}>
           <div className="ticket-message-meta">
             <strong>{senders[message.source]}</strong>
             {message.author_id && <span>{message.author_id}</span>}

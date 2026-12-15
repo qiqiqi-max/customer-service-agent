@@ -384,10 +384,10 @@ export function App({ staff, onLogout, onPassword }: { staff: Staff; onLogout: (
   async function handleQuality() {
     const scope = conversationScope.current;
     try {
-      setQuality("正在检查当前会话的完整对话...");
+      setQuality("正在检查客服回复…");
       const content = messages
-        .filter((item) => item.role === "user" || item.role === "assistant")
-        .map((item) => `${item.role}: ${item.content}`)
+        .filter(item => item.role === "assistant")
+        .map(item => item.content)
         .join("\n");
       const payload = await api.quality(
         content,
@@ -398,7 +398,7 @@ export function App({ staff, onLogout, onPassword }: { staff: Staff; onLogout: (
       if (scope !== conversationScope.current) return;
       const structured = payload.structured_result;
       const prefix = structured
-        ? `风险等级：${structured.risk_level ?? "unknown"}，命中 ${structured.hit_count ?? 0} 条\n`
+        ? `规则质检：${structured.risk_level ?? "unknown"}，命中 ${structured.hit_count ?? 0} 处\n模型分析：`
         : "";
       setQuality(`${prefix}${payload.result || "没有返回质检说明。"}`);
     } catch (error) {

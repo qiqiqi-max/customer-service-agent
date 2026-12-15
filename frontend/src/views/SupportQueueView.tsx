@@ -4,6 +4,8 @@ import type { FormEvent } from "react";
 import { ticketsApi } from "../api/tickets";
 import type { Assistance, StaffTicket } from "../api/tickets";
 import { TicketAssistant } from "../components/TicketAssistant";
+import { OrderLinkForm } from "../components/OrderLinkForm";
+import { TicketReviewPanel } from "../components/TicketReviewPanel";
 import { RefundAudit, RefundProgress } from "../components/RefundProgress";
 import { TicketList, TicketStatusLabel, TicketThread } from "../components/TicketThread";
 import { useTicketFeed } from "../lib/useTicketFeed";
@@ -23,7 +25,7 @@ export function SupportQueueView() {
   const canClaim = ticket?.status === "open" || ticket?.status === "waiting";
   const ownsTicket = ticket?.status === "assigned" && !!ticket.assignee_id && ticket.assignee_id === feed.list?.staff_id;
   const assistantKey = JSON.stringify([ticket?.assignee_id, ticket?.id, ticket?.assigned_at,
-    ticket?.messages.at(-1)?.id, ticket?.refund?.status]);
+    ticket?.messages.at(-1)?.id, ticket?.order_id, ticket?.refund?.status]);
   const canRequestRefund = ownsTicket && !!ticket.order_id && !ticket.refund
     && ticket.refund_supported === true;
 
@@ -106,6 +108,11 @@ export function SupportQueueView() {
             </dl>
             <TicketThread ticket={ticket} older={feed.older} />
             {error && <p className="ticket-error ticket-inset" role="alert">{error}</p>}
+            {ownsTicket && !ticket.order_id && !ticket.refund && (
+              <OrderLinkForm key={ticket.id} busy={busy}
+                onLink={id => mutate(() => ticketsApi.linkOrder(ticket.id, id))} />
+            )}
+            {ticket.status === "closed" && <TicketReviewPanel key={ticket.id} ticket={ticket} />}
             {ticket.refund && (
               <RefundProgress refund={ticket.refund}>
                 <RefundAudit refund={ticket.refund} />

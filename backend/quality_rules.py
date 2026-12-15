@@ -98,6 +98,28 @@ def inspect_quality_text(content: str, extra_keywords: str | None = None) -> dic
     }
 
 
+def inspect_replies(messages, extra_keywords: str | None = None) -> dict:
+    """Score each reply independently. Keep the highest-risk evidence bounded for storage."""
+    counts = {"agent": 0, "staff": 0}
+    hits = []
+    total = 0
+    suggestions = {}
+    for message in messages:
+        source = message["source"]
+        if source not in counts:
+            continue
+        counts[source] += 1
+        result = inspect_quality_text(message["content"], extra_keywords)
+        total += result["hit_count"]
+        suggestions.update(dict.fromkeys(result["suggestions"]))
+        hits.extend({**hit, "source": source, "message_id": message["id"]} for hit in result["hits"][:20])
+        hits.sort(key=lambda hit: -SEVERITY_SCORES[hit["severity"]])
+        del hits[20:]
+    score = min(100, SEVERITY_SCORES[hits[0]["severity"]] + 3 * (total - 1)) if total else 0
+    return {"counts": counts, "risk_level": _risk_level(score), "risk_score": score,
+            "hit_count": total, "hits": hits, "suggestions": list(suggestions)}
+
+
 def _find_rule_hits(content: str, rule: QualityRule) -> list[dict]:
     hits = []
     for keyword in rule.keywords:

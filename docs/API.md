@@ -523,6 +523,15 @@ The customer portal at `/customer` uses `X-Customer-Key` from `CUSTOMER_ACCESS_J
 | `POST /api/support/tickets/{id}/claim` | Claim and take over the ticket. |
 | `POST /api/support/tickets/{id}/messages` | Reply as the assigned staff member. Send a JSON body with `message`. |
 | `POST /api/support/tickets/{id}/close` | Close the ticket as its assigned staff member. |
+| `POST /api/customer/tickets/{id}/order` | Bind a verified order to the customer's nonclosed ticket with `{"order_id":"..."}`. |
+| `POST /api/support/tickets/{id}/order` | Same request, restricted to the currently assigned staff member. |
+| `GET /api/support/tickets/{id}/review` | Staff-only closed ticket rule report and latest FAQ candidate ID/status. |
+| `POST /api/support/tickets/{id}/faq-preview` | Preview a redacted pair using `{"question_id":12,"answer_id":15}` from the same closed ticket. |
+| `POST /api/support/tickets/{id}/faq` | Submit the same IDs for review. Returns candidate ID/status. No direct publication. |
+
+Order linking returns the refreshed ticket. An identical link is idempotent on an active ticket. Replacing an order or linking after closure returns 409. A new link invalidates the outstanding AI job lease, if any. Ticket reads remain separate from ordinary chat history.
+
+Closing a ticket records a local rule review in the same transaction. Old tickets are evaluated on read. The report counts AI and staff replies separately and returns at most 20 highest-severity hits with message IDs and reply-relative offsets. FAQ submission reads the original customer question and later AI/staff reply on the server, redacts common identifiers and limits text to 100/500 characters. The candidate score uses the current rating, or a neutral 3 when unrated (never written to customer ratings). A pending or published candidate is reused on retry. Rejected candidates may be replaced by a new submission.
 
 Lists support `offset` and `limit`. Ticket detail includes `id`, `status`, `order_id` and `messages`. The possible statuses are `open`, `waiting`, `assigned` and `closed`. The final three states prevent the AI from adding a reply. Late AI results are discarded if a staff member takes over, a handoff is requested, or a newer customer message arrives. Closed tickets remain available to read and reject new messages.
 
@@ -622,7 +631,7 @@ Request:
 
 ```json
 {
-  "content": "user: ...\nassistant: ...",
+  "content": "Customer service reply to inspect",
   "keywords": "absolute, guarantee",
   "model": "customer-service-agent"
 }

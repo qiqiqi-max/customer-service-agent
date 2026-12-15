@@ -47,7 +47,32 @@ export type Assistance = {
   source: "model" | "local";
 };
 
+export type TicketCandidate = { id: number; status: "pending_review" | "published" | "rejected" };
+export type TicketReview = {
+  quality: {
+    risk_level: "none" | "low" | "medium" | "high";
+    counts: { staff: number; agent: number };
+    hit_count: number;
+    hits: { message_id: number; source: "staff" | "agent"; keyword: string; category: string }[];
+    suggestions: string[];
+  };
+  candidate: TicketCandidate | null;
+};
+export type FaqPair = { question_id: number; answer_id: number };
+
 export const ticketsApi = {
+  review: (id: string, signal: AbortSignal) =>
+    request<TicketReview>(`${ticketPath(staffPath, id)}/review`, { signal, cache: "no-store" }),
+  previewFaq: (id: string, body: FaqPair, signal: AbortSignal) =>
+    request<{ question: string; answer: string }>(`${ticketPath(staffPath, id)}/faq-preview`, { method: "POST", body, signal }),
+  submitFaq: (id: string, body: FaqPair) =>
+    request<TicketCandidate>(`${ticketPath(staffPath, id)}/faq`, { method: "POST", body }),
+  linkOrder: (id: string, orderId: string) =>
+    request<StaffTicket>(`${ticketPath(staffPath, id)}/order`, { method: "POST", body: { order_id: orderId } }),
+  customerLinkOrder: (customerKey: string, id: string, orderId: string) =>
+    request<CustomerTicket>(`${ticketPath(customerPath, id)}/order`, {
+      method: "POST", customerKey, body: { order_id: orderId }
+    }),
   assist: (id: string, body: { message_id: number; tone: AssistTone; draft?: string }, signal: AbortSignal) =>
     request<Assistance>(`${ticketPath(staffPath, id)}/assist`, { method: "POST", body, signal }),
   window: (key: string | null, id: string, cursor: { after_id?: number; before_id?: number }, signal: AbortSignal) => {
