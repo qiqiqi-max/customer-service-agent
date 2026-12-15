@@ -41,11 +41,12 @@ test("a pending chat cannot update the new customer's conversation", async ({ pa
   await composer.fill("旧客户问题");
   const sent = page.waitForRequest("**/api/chat");
   await page.getByRole("button", { name: "发送", exact: true }).click();
-  await sent;
+  const chatRequest = await sent;
+  const aborted = page.waitForEvent("requestfailed", req => req === chatRequest);
   await page.getByRole("textbox", { name: "客户账号" }).fill("200000");
-  const finished = page.waitForResponse("**/api/chat");
   releaseReply();
-  await finished;
+  const failedRequest = await aborted;
+  expect(failedRequest.failure()?.errorText).toContain("ERR_ABORTED");
   await expect(page.getByRole("button", { name: "发送", exact: true })).toBeVisible();
   await expect(page.getByText("旧客户问题", { exact: true })).toHaveCount(0);
   await expect(page.getByText("过期回复", { exact: true })).toHaveCount(0);
@@ -113,7 +114,8 @@ test("changing staff credentials clears prior customer data and pending replies"
   await page.getByPlaceholder("输入客户消息…").fill("原接待消息");
   const sent = page.waitForRequest("**/api/chat");
   await page.getByRole("button", { name: "发送", exact: true }).click();
-  await sent;
+  const chatRequest = await sent;
+  const aborted = page.waitForEvent("requestfailed", req => req === chatRequest);
 
   await page.route("**/api/auth/logout", route => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/auth/login", route => route.fulfill({ json: { token: "next-staff-key", staff: manager } }));
@@ -123,9 +125,9 @@ test("changing staff credentials clears prior customer data and pending replies"
   const denied = page.waitForResponse(response => response.url().includes("/api/conversations?") && response.status() === 403);
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await denied;
-  const finish = page.waitForResponse("**/api/chat");
   releaseReply();
-  await finish;
+  const failedRequest = await aborted;
+  expect(failedRequest.failure()?.errorText).toContain("ERR_ABORTED");
   await page.getByRole("button", { name: "客户接待", exact: true }).click();
   await expect(page.getByText("原接待消息", { exact: true })).toHaveCount(0);
   await expect(page.getByText("上一位客服的回复", { exact: true })).toHaveCount(0);

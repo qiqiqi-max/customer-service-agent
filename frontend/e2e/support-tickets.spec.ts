@@ -6,8 +6,12 @@ test("customer and staff complete an actual persisted support ticket", async ({ 
   test.skip(!baseURL, "Requires the ticket test backend and MySQL.");
   const customerKey = process.env.TICKET_E2E_CUSTOMER_KEY || "test-ticket-browser-customer";
   const reads: string[] = [];
+  let lastReadAt = Date.now();
   page.on("request", request => {
-    if (request.method() === "GET" && request.url().includes("/api/customer/tickets")) reads.push(request.url());
+    if (request.method() === "GET" && request.url().includes("/api/customer/tickets")) {
+      reads.push(request.url());
+      lastReadAt = Date.now();
+    }
   });
   const subject = "订单进度 " + Date.now();
 
@@ -27,10 +31,10 @@ test("customer and staff complete an actual persisted support ticket", async ({ 
   await page.getByRole("button", { name: "发送消息" }).click();
   await expect(page.getByRole("log").getByText("智能客服")).toBeVisible();
   await expect.poll(() => reads.some(url => url.endsWith("/events"))).toBe(true);
-  await page.waitForTimeout(900);
-  const idle = reads.length;
-  await page.waitForTimeout(3100);
-  expect(reads.length).toBe(idle);
+  // Allow a 5s refund refresh, but require a quiet gap longer than the 2.5s fallback poll.
+  lastReadAt = Date.now();
+  await expect.poll(() => Date.now() - lastReadAt, { timeout: 9500, intervals: [150] })
+    .toBeGreaterThanOrEqual(3100);
   await page.getByRole("button", { name: "转人工" }).click();
   await expect(page.getByRole("status").filter({ hasText: "等待人工" })).toBeVisible();
 

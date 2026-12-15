@@ -12,6 +12,25 @@ Compose 以同源方式提供前端及 API。需要从其他机器访问时，�
 
 使用管理员统一配置时，请在部署前生成独立的 Fernet 密钥，写入 `.env.production` 的 `MODEL_ENCRYPTION_KEY`。所有应用实例使用相同值，单独加密备份。可在已安装项目依赖的环境运行 `uv run --frozen python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`。自定义服务商需加入 `CUSTOM_LLM_BASE_URLS`。未保存界面配置时继续使用环境默认模型。
 
+### 流式响应与停机
+
+在 `POST /api/chat` 的 JSON 请求体中设置 `"stream": true` 可接收 NDJSON 流。应用默认以单进程运行。升级前先停止接收新流量。收到停止信号后，Uvicorn 最多等待 45 秒，随后取消尚未结束的请求，长连接可能中断。工单回复 worker 另有 10 秒收尾时间。Compose 在 60 秒后强制停止仍未退出的容器。
+
+### 日志与告警
+
+Compose 的 `app` 设置了 `LOG_TO_STDOUT=true`，应用日志仅写入标准输出。原先采集容器内 `app.log` 的部署需要切换到容器日志。Docker 使用 `json-file` 轮转，每个文件上限 `20m`，最多保留 5 个。按[工单回复告警规则](ticket-reply-operations.md)检查最近一小时的记录：
+
+```bash
+set -o pipefail
+docker compose --env-file .env.production logs --no-log-prefix --no-color --since 1h app | uv run python -m backend.tools.reply_handoff_alert
+```
+
+先确认日志读取成功。容器重建或日志轮转可能导致记录不足一小时，此时低于阈值不能证明服务健康。脚本只输出判断结果，不发送通知。
+
+### Nginx 反向代理
+
+仓库提供单端口 TLS 终结模板 [deploy/nginx/customer-service-agent.conf](../deploy/nginx/customer-service-agent.conf)（`listen 443 ssl`）。部署前请将 `server_name` 改为实际域名，按 `APP_PORT` 修改 upstream 端口，并将占位的 `ssl_certificate` / `ssl_certificate_key` 替换为运营方托管的证书与私钥路径（不要把证书私钥放进仓库或镜像），启用后执行 `nginx -t` 校验并重载。模板已关闭 `proxy_buffering`、`proxy_cache` 与 `gzip` 以避免缓冲流式 NDJSON/SSE 帧，保留 HTTP/1.1、`$remote_addr` 的 `X-Forwarded-For` 与 `$scheme`，放宽读写超时，并把请求体限制设为 `20m`。
+
 ## 首次启动
 
 ```sh

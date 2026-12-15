@@ -273,11 +273,9 @@ errors return `502`. Upstream error bodies are not exposed or copied into logs.
 
 ## Observability
 
-The backend writes structured JSON-line logs to:
-
-```text
-logs/app.log
-```
+When `LOG_TO_STDOUT=False` (default), the backend writes structured JSON-line
+logs to `<LOG_DIR>/app.log` (default: `logs/app.log`). When `LOG_TO_STDOUT=True`
+(the container default), the application logger writes only to stdout.
 
 You can configure logging with:
 
@@ -288,7 +286,7 @@ LOG_TO_STDOUT=False
 ```
 
 Every HTTP response includes an `X-Request-ID` header. Use that value to find the
-matching `http.request` event in `logs/app.log`.
+matching `http.request` event in `logs/app.log` or container stdout logs.
 
 Important log events:
 

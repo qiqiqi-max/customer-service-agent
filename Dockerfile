@@ -33,4 +33,4 @@ COPY --from=frontend /frontend/dist ./frontend/dist
 
 USER 10001:10001
 EXPOSE 8080
-CMD ["uvicorn", "backend.production_app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "backend.production_app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--timeout-graceful-shutdown", "45"]

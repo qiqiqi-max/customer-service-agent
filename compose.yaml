@@ -54,6 +54,14 @@ services:
         condition: service_completed_successfully
     ports:
       - "127.0.0.1:${APP_PORT:-8090}:8080"
+    # Give the single uvicorn worker (--timeout-graceful-shutdown 45) and the
+    # ticket worker's ordered shutdown (SHUTDOWN_GRACE=10s) time before SIGKILL.
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
     healthcheck:
       test:
         - CMD

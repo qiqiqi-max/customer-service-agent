@@ -19,25 +19,26 @@ def configure_observability() -> None:
     if _configured:
         return
 
-    log_dir = Path(config.log_dir)
-    if not log_dir.is_absolute():
-        log_dir = config.BASE_DIR / log_dir
-    log_dir.mkdir(parents=True, exist_ok=True)
-
     logger.setLevel(_log_level(config.log_level))
     logger.propagate = False
     _close_handlers()
 
     formatter = logging.Formatter("%(message)s")
 
-    file_handler = logging.FileHandler(log_dir / "app.log", encoding="utf-8")
-    file_handler.setFormatter(formatter)
-    logger.addHandler(file_handler)
-
     if config.log_to_stdout:
+        # Container logs are captured from stdout; do not create a file handler
+        # or a log directory so stdout-only mode never writes to disk.
         stream_handler = logging.StreamHandler(sys.stdout)
         stream_handler.setFormatter(formatter)
         logger.addHandler(stream_handler)
+    else:
+        log_dir = Path(config.log_dir)
+        if not log_dir.is_absolute():
+            log_dir = config.BASE_DIR / log_dir
+        log_dir.mkdir(parents=True, exist_ok=True)
+        file_handler = logging.FileHandler(log_dir / "app.log", encoding="utf-8")
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
 
     _configured = True
 
