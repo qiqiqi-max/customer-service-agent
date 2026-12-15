@@ -178,6 +178,8 @@ support_tickets = Table(
     metadata,
     Column("conversation_id", String(100), ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True),
     Column("status", String(16), nullable=False, index=True),
+    Column("priority", String(10), server_default="normal", nullable=False),
+    Column("waiting_since", BigInteger, nullable=True),
     Column("order_id", String(100), nullable=True),
     Column("assignee_id", String(100), nullable=True),
     Column("assigned_at", BigInteger, nullable=True),
@@ -191,6 +193,26 @@ support_tickets = Table(
         nullable=True,
         index=True,
     ),
+)
+
+
+ticket_notes = Table(
+    "ticket_notes", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("conversation_id", String(100), ForeignKey("support_tickets.conversation_id", ondelete="CASCADE"),
+           nullable=False, index=True),
+    Column("author_id", String(100), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("content", Text, nullable=False),
+    Column("created_at", BigInteger, nullable=False),
+)
+
+ticket_reads = Table(
+    "ticket_reads", metadata,
+    Column("conversation_id", String(100), ForeignKey("support_tickets.conversation_id", ondelete="CASCADE"),
+           primary_key=True),
+    Column("staff_key", String(64), primary_key=True),
+    Column("message_id", Integer, nullable=False),
 )
 
 

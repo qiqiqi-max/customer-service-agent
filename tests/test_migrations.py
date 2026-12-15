@@ -57,13 +57,15 @@ class TestMigrations(unittest.TestCase):
                         command.upgrade(cfg, "head")
                         with engine.connect() as conn:
                             self.assertEqual(conn.scalar(text("SELECT version_num FROM alembic_version")),
-                                             "0013_staff_login_model")
+                                             "0014_ticket_workspace")
                             self.assertEqual(conn.scalar(text("SELECT title FROM conversations WHERE id='kept'")),
                                              "title")
                             self.assertTrue({"managed_staff", "ticket_reply_jobs", "ticket_events", "ticket_ratings",
-                                             "staff_passwords", "staff_sessions", "shared_model"}
+                                             "staff_passwords", "staff_sessions", "shared_model", "ticket_notes", "ticket_reads"}
                                             <= set(inspect(conn).get_table_names()))
-                            self.assertIn("refund_id", {c["name"] for c in inspect(conn).get_columns("support_tickets")})
+                            self.assertTrue({"refund_id", "priority", "waiting_since"} <= {
+                                c["name"] for c in inspect(conn).get_columns("support_tickets")
+                            })
                     finally:
                         engine.dispose()
 
@@ -98,6 +100,8 @@ class TestMigrations(unittest.TestCase):
                     with engine.connect() as conn:
                         rows = conn.execute(text("SELECT conversation_id,status FROM support_tickets")).all()
                         self.assertEqual(dict(rows), {"answered": "open", "unanswered": "waiting"})
+                        clocks = conn.execute(text("SELECT conversation_id,waiting_since FROM support_tickets")).all()
+                        self.assertEqual(dict(clocks), {"answered": None, "unanswered": 1})
                         self.assertEqual(conn.scalar(text("SELECT count(*) FROM messages")), 3)
                         self.assertEqual(conn.scalar(text("SELECT count(*) FROM ticket_reply_jobs")), 0)
                 finally:

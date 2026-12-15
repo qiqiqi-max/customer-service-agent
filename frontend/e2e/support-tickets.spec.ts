@@ -1,5 +1,63 @@
-import { signIn } from "./staff";
+import { sessionHeaders, signIn } from "./staff";
 import { expect, test } from "@playwright/test";
+
+test("a transfer updates both desks and keeps handoff notes private", async ({ page, browser }) => {
+  const baseURL = process.env.TICKET_E2E_BASE_URL;
+  test.skip(!baseURL, "Requires the ticket test backend and MySQL.");
+  test.setTimeout(60000);
+  const account = process.env.TICKET_E2E_ACCOUNT || "100000";
+  const headers = await sessionHeaders(page.request);
+  const recipient = "transfer-" + Date.now();
+  const created = await page.request.post("/api/admin/staff", {
+    headers, data: { id: recipient, role: "agent", accounts: [account] }
+  });
+  expect(created.status()).toBe(201);
+  await sessionHeaders(page.request, recipient, (await created.json()).temporary_password);
+  const customer = { "X-Customer-Key": process.env.TICKET_E2E_CUSTOMER_KEY || "test-ticket-browser-customer" };
+  const title = "转交验收 " + Date.now();
+  const result = await page.request.post("/api/customer/tickets", { headers: customer, data: { message: title } });
+  const customerPath = "/api/customer/tickets/" + (await result.json()).id;
+  await page.request.post(customerPath + "/handoff", { headers: customer });
+  const other = await browser.newContext({ baseURL });
+  try {
+    const colleague = await other.newPage();
+    await signIn(page);
+    await signIn(colleague, recipient);
+    for (const desk of [page, colleague]) {
+      await desk.getByRole("navigation").getByRole("button", { name: "客服待办" }).click();
+    }
+    await page.getByRole("button", { name: new RegExp(title) }).click();
+    await page.getByRole("button", { name: "认领并接管" }).click();
+    await page.getByRole("button", { name: "加急", exact: true }).click();
+    await expect(page.getByRole("button", { name: "取消加急" })).toBeVisible();
+    await page.getByRole("button", { name: /内部备注/ }).click();
+    await page.getByLabel("备注内容").fill("已与仓库核实缺货");
+    await page.getByRole("button", { name: "保存备注" }).click();
+    await expect(page.getByLabel("备注内容")).toHaveValue("");
+    await colleague.getByLabel("筛选工单").selectOption("mine");
+    const incoming = colleague.getByRole("button", { name: new RegExp(title) });
+    await expect(incoming).toHaveCount(0);
+    await page.getByRole("button", { name: "转交工单" }).click();
+    await page.getByLabel("接收人").selectOption(recipient);
+    await page.getByLabel("转交原因").fill("请跟进补货日期");
+    await page.getByRole("button", { name: "确认转交" }).click();
+    await expect(page.getByLabel("人工回复")).toHaveCount(0);
+    await expect(incoming).toContainText("1 未读");
+    await incoming.click();
+    await expect(incoming).not.toContainText("未读");
+    await colleague.getByRole("button", { name: /内部备注/ }).click();
+    await expect(colleague.getByText("已与仓库核实缺货")).toBeVisible();
+    await expect(colleague.getByText(/请跟进补货日期/)).toBeVisible();
+    await colleague.getByLabel("人工回复").fill("正在为您核实到货时间。");
+    await colleague.getByRole("button", { name: "发送回复" }).click();
+    await expect(page.getByRole("log")).toContainText("正在为您核实到货时间。");
+    const customerDetail = await (await page.request.get(customerPath, { headers: customer })).text();
+    expect(customerDetail).toContain("正在为您核实到货时间。");
+    expect(customerDetail).not.toMatch(/已与仓库核实缺货|请跟进补货日期|transfer-/);
+  } finally {
+    await other.close();
+  }
+});
 
 test("customer and staff complete an actual persisted support ticket", async ({ page, browser }) => {
   const baseURL = process.env.TICKET_E2E_BASE_URL;

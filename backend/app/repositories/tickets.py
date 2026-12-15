@@ -7,7 +7,10 @@ from uuid import uuid4
 from sqlalchemy import case, false, insert, or_, select, update
 
 from backend.conversation_store import append_message
-from backend.database import account_id_matches, conversations, get_engine, init_db, managed_staff, messages, support_tickets, ticket_ratings
+from backend.database import (
+    account_id_matches, conversations, get_engine, init_db, managed_staff, messages,
+    support_tickets, ticket_notes, ticket_ratings,
+)
 from backend.app.services.ticket_events import publish
 from backend.app.repositories.reply_jobs import cancel, enqueue, write_transaction
 from backend.app.repositories.reply_jobs import refresh_order_context
@@ -36,15 +39,24 @@ def list_tickets(accounts: frozenset[str], status: str, offset: int, limit: int)
         return [dict(row) for row in conn.execute(query.offset(offset).limit(limit)).mappings()]
 
 
-def get_ticket(ticket_id: str, accounts: frozenset[str]) -> dict:
+def _detail(conn, ticket_id, accounts, include_notes):
+    ticket = _get_ticket(conn, ticket_id, accounts)
+    if include_notes:
+        query = select(ticket_notes).where(ticket_notes.c.conversation_id == ticket["id"])
+        rows = conn.execute(query.order_by(ticket_notes.c.id.desc()).limit(50)).mappings()
+        ticket["notes"] = [dict(row) for row in rows]
+    return ticket
+
+
+def get_ticket(ticket_id: str, accounts: frozenset[str], include_notes=False) -> dict:
     init_db()
     with get_engine().connect() as conn:
-        ticket = _get_ticket(conn, ticket_id, accounts)
+        ticket = _detail(conn, ticket_id, accounts, include_notes)
         rows = conn.execute(_messages(ticket_id).order_by(messages.c.id)).mappings()
         return {**ticket, "messages": [_public_message(row) for row in rows]}
 
 
-def message_page(ticket_id, accounts, before_id, after_id, limit):
+def message_page(ticket_id, accounts, before_id, after_id, limit, include_notes=False):
     init_db()
     query = _messages(ticket_id)
     if before_id is not None:
@@ -53,7 +65,7 @@ def message_page(ticket_id, accounts, before_id, after_id, limit):
         query = query.where(messages.c.id > after_id)
     order = messages.c.id.asc() if after_id is not None else messages.c.id.desc()
     with get_engine().connect() as conn:
-        ticket = _get_ticket(conn, ticket_id, accounts)
+        ticket = _detail(conn, ticket_id, accounts, include_notes)
         rows = conn.execute(query.order_by(order).limit(limit + 1)).mappings().all()
     page = [_public_message(row) for row in rows[:limit]]
     if after_id is None:
@@ -86,6 +98,10 @@ def add_customer_message(ticket_id: str, account_id: str, content: str) -> int |
         if ticket["status"] == "open":
             cancel(conn, ticket_id)
             enqueue(conn, ticket_id, message_id)
+        elif ticket["waiting_since"] is None:
+            conn.execute(update(support_tickets).where(
+                support_tickets.c.conversation_id == ticket_id
+            ).values(waiting_since=int(time.time())))
         _touch(conn, ticket_id)
         return message_id if ticket["status"] == "open" else None
 
@@ -96,6 +112,9 @@ def add_staff_message(ticket_id: str, accounts: frozenset[str], staff_id: str, c
         ticket = _get_ticket(conn, ticket_id, accounts, lock=True)
         _require_assignee(ticket, staff_id)
         append_message(conn, ticket_id, "assistant", content, {"source": "staff", "author_id": staff_id})
+        conn.execute(update(support_tickets).where(
+            support_tickets.c.conversation_id == ticket_id
+        ).values(waiting_since=None))
         _touch(conn, ticket_id)
 
 
@@ -129,7 +148,8 @@ def request_handoff(ticket_id: str, account_id: str) -> None:
         if ticket["status"] == "closed":
             raise TicketConflict("工单已结单。")
         if ticket["status"] == "open":
-            _update_ticket(conn, ticket_id, status="waiting", handoff_reason="customer_requested")
+            _update_ticket(conn, ticket_id, status="waiting", handoff_reason="customer_requested",
+                           waiting_since=int(time.time()))
 
 
 def claim_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> None:
@@ -140,7 +160,9 @@ def claim_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> Non
             return
         if ticket["status"] not in {"open", "waiting"}:
             raise TicketConflict("工单已被认领或已结单。")
-        _update_ticket(conn, ticket_id, status="assigned", assignee_id=staff_id, assigned_at=int(time.time()))
+        now = int(time.time())
+        _update_ticket(conn, ticket_id, status="assigned", assignee_id=staff_id, assigned_at=now,
+                       waiting_since=ticket["waiting_since"] or now)
 
 
 def close_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> None:
@@ -153,7 +175,7 @@ def close_ticket(ticket_id: str, accounts: frozenset[str], staff_id: str) -> Non
             return
         _require_assignee(ticket, staff_id)
         record_review(conn, ticket)
-        _update_ticket(conn, ticket_id, status="closed", closed_by=staff_id, closed_at=int(time.time()))
+        _update_ticket(conn, ticket_id, status="closed", closed_by=staff_id, closed_at=int(time.time()), waiting_since=None)
 
 
 def rate_ticket(ticket_id, account, score):
@@ -182,6 +204,7 @@ def _tickets(accounts: frozenset[str], *, include_rating: bool = True):
         support_tickets.c.conversation_id.label("id"),
         *rating,
         support_tickets.c.status, support_tickets.c.order_id, support_tickets.c.assignee_id,
+        support_tickets.c.priority, support_tickets.c.waiting_since,
         support_tickets.c.assigned_at, support_tickets.c.handoff_reason,
         support_tickets.c.closed_by, support_tickets.c.closed_at,
         conversations.c.account_id, conversations.c.title, conversations.c.created_at, conversations.c.updated_at,

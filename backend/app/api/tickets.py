@@ -10,7 +10,7 @@ from starlette.datastructures import Headers
 
 from backend.app.agents import memory
 from backend.app.repositories import tickets as ticket_store
-from backend.app.repositories import ticket_reviews
+from backend.app.repositories import ticket_reviews, ticket_work
 from backend.app.services import ticket_assistant
 from backend.app.services.ticket_events import subscribe
 from backend.model_connection import use_model_connection
@@ -58,6 +58,27 @@ class FAQPair(BaseModel):
 class RefundApplication(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reason: str = Field(min_length=1, max_length=500)
+
+
+class QueueAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class InternalNote(QueueAction):
+    content: str = Field(min_length=1, max_length=1000)
+
+
+class Transfer(QueueAction):
+    staff_id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._@:-]{0,99}$")
+    reason: str = Field(min_length=1, max_length=300)
+
+
+class Priority(QueueAction):
+    priority: Literal["normal", "urgent"]
+
+
+class ReadCursor(QueueAction):
+    message_id: int = Field(strict=True, ge=1, le=2147483647)
 
 
 class FailureReview(BaseModel):
@@ -141,10 +162,10 @@ def ticket_router(authenticate_staff) -> APIRouter:
                            cursor: int | None = Header(None, alias="Last-Event-ID", ge=0)):
         return subscribe(staff.accounts, cursor, authorization_check(request, staff))
 
-    async def page(ticket_id: str, accounts, before_id, after_id, limit):
+    async def page(ticket_id: str, accounts, before_id, after_id, limit, *, include_notes=False):
         if before_id is not None and after_id is not None:
             raise HTTPException(422, "Choose one cursor direction.")
-        detail = await _store(ticket_store.message_page, ticket_id, accounts, before_id, after_id, limit)
+        detail = await _store(ticket_store.message_page, ticket_id, accounts, before_id, after_id, limit, include_notes)
         return await _attach_refund(detail, ticket_id, accounts)
 
     @router.get("/api/customer/tickets/{ticket_id}/messages")
@@ -161,7 +182,7 @@ def ticket_router(authenticate_staff) -> APIRouter:
         before_id: int | None = Query(None, ge=1), after_id: int | None = Query(None, ge=0),
         limit: int = Query(30, ge=1, le=100),
     ):
-        return await page(ticket_id, staff.accounts, before_id, after_id, limit)
+        return await page(ticket_id, staff.accounts, before_id, after_id, limit, include_notes=True)
 
     @router.get("/api/customer/tickets")
     async def customer_tickets(
@@ -206,11 +227,37 @@ def ticket_router(authenticate_staff) -> APIRouter:
     async def support_queue(
         staff: StaffPrincipal = Depends(staff_only),
         status: Literal["active", "closed"] = "active",
+        view: Literal["all", "mine", "waiting", "unread", "urgent"] = "all",
+        q: str = Query("", max_length=100),
         offset: int = Query(0, ge=0),
         limit: int = Query(50, ge=1, le=100),
     ):
-        rows = await _store(ticket_store.list_tickets, staff.accounts, status, offset, limit)
+        rows = await _store(ticket_work.queue, staff, status, view, q, offset, limit)
         return {"staff_id": staff.id, "tickets": rows}
+
+    @router.post("/api/support/tickets/{ticket_id}/read")
+    async def mark_read(ticket_id: str, payload: ReadCursor, staff: StaffPrincipal = Depends(staff_only)):
+        return await _store(ticket_work.mark_read, ticket_id, staff, payload.message_id)
+
+    @router.post("/api/support/tickets/{ticket_id}/notes")
+    async def add_note(ticket_id: str, payload: InternalNote, staff: StaffPrincipal = Depends(staff_only)):
+        await _store(ticket_work.add_note, ticket_id, staff, payload.content)
+        return await _ticket_snapshot(ticket_id, staff.accounts)
+
+    @router.post("/api/support/tickets/{ticket_id}/priority")
+    async def priority(ticket_id: str, payload: Priority, staff: StaffPrincipal = Depends(staff_only)):
+        await _store(ticket_work.set_priority, ticket_id, staff, payload.priority)
+        return await _ticket_snapshot(ticket_id, staff.accounts)
+
+    @router.get("/api/support/tickets/{ticket_id}/team")
+    async def team(ticket_id: str, request: Request, staff: StaffPrincipal = Depends(staff_only)):
+        return await _store(ticket_work.team, ticket_id, staff, tuple(request.app.state.staff_access.values()))
+
+    @router.post("/api/support/tickets/{ticket_id}/transfer")
+    async def transfer(ticket_id: str, request: Request, payload: Transfer, staff: StaffPrincipal = Depends(staff_only)):
+        await _store(ticket_work.transfer, ticket_id, staff, tuple(request.app.state.staff_access.values()),
+                     payload.staff_id, payload.reason)
+        return await _ticket_snapshot(ticket_id, staff.accounts)
 
     @router.get("/api/support/tickets/{ticket_id}")
     async def support_detail(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
@@ -335,11 +382,13 @@ async def _store(function, *args):
 
 
 async def _customer_ticket(ticket_id: str, account_id: str) -> dict:
-    return _customer_view(await _ticket_snapshot(ticket_id, frozenset({account_id})))
+    accounts = frozenset({account_id})
+    detail = await _store(ticket_store.get_ticket, ticket_id, accounts)
+    return _customer_view(await _attach_refund(detail, ticket_id, accounts))
 
 
 async def _ticket_snapshot(ticket_id: str, accounts: frozenset[str]) -> dict:
-    detail = await _store(ticket_store.get_ticket, ticket_id, accounts)
+    detail = await _store(ticket_store.get_ticket, ticket_id, accounts, True)
     return await _attach_refund(detail, ticket_id, accounts)
 
 
@@ -360,7 +409,8 @@ def _require_local_refunds() -> None:
 
 
 def _customer_view(ticket: dict) -> dict:
-    private = {"assignee_id", "closed_by", "assigned_at", "refund_supported", "refund_id"}
+    private = {"assignee_id", "closed_by", "assigned_at", "refund_supported", "refund_id",
+               "priority", "waiting_since", "notes", "unread_count", "latest_customer_id"}
     result = {key: value for key, value in ticket.items() if key not in private}
     if refund := result.get("refund"):
         fields = ("id", "order_id", "status", "updated_at", "reviewed_at")

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TicketWindow, TicketPreview, TicketStatus } from "../api/tickets";
 import { TICKET_PAGE_SIZE } from "../lib/useTicketFeed";
 
@@ -13,13 +13,21 @@ export function TicketStatusLabel({ status }: { status: TicketStatus }) {
   return <span className={`ticket-status is-${status}`} role="status">{statuses[status]}</span>;
 }
 
-export function TicketList({ tickets, selectedId, onSelect, page, onPage }: {
+export function TicketList({ tickets, selectedId, onSelect, page, onPage, staff, hasDraft }: {
+  staff?: boolean;
+  hasDraft?: (id: string) => boolean;
   tickets: TicketPreview[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   page: number;
   onPage: (page: number) => void;
 }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!staff) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [staff]);
   return (
     <>
       {tickets.length ? (
@@ -27,7 +35,9 @@ export function TicketList({ tickets, selectedId, onSelect, page, onPage }: {
           {tickets.map(ticket => (
             <li key={ticket.id}>
               <button type="button" aria-pressed={ticket.id === selectedId} onClick={() => onSelect(ticket.id)}>
+                {staff && <QueueFlags ticket={ticket} now={now} draft={hasDraft?.(ticket.id)} />}
                 <strong>{ticket.title}</strong>
+                {staff && <span>{ticket.account_id}{ticket.order_id && ` · ${ticket.order_id}`}</span>}
                 <span>{statuses[ticket.status]}{ticket.assignee_id ? ` · ${ticket.assignee_id}` : ""}</span>
               </button>
             </li>
@@ -42,6 +52,21 @@ export function TicketList({ tickets, selectedId, onSelect, page, onPage }: {
         </div>
       )}
     </>
+  );
+}
+
+function QueueFlags({ ticket, now, draft }: { ticket: TicketPreview; now: number; draft?: boolean }) {
+  const minutes = ticket.waiting_since ? Math.max(0, Math.floor((now / 1000 - ticket.waiting_since) / 60)) : null;
+  if (minutes === null && !ticket.unread_count && !draft && ticket.priority !== "urgent") return null;
+  return (
+    <span className="queue-flags">
+      {ticket.priority === "urgent" && <b className="urgent">加急</b>}
+      {minutes !== null && <b className={minutes >= 15 ? "overdue" : ""}>
+        已等 {minutes} 分钟{minutes >= 15 && " · 超时"}
+      </b>}
+      {draft && <b>草稿</b>}
+      {!!ticket.unread_count && <b className="unread">{ticket.unread_count} 未读</b>}
+    </span>
   );
 }
 

@@ -2,6 +2,14 @@ import type { CustomerRefund, RefundCase } from "./afterSales";
 import { request } from "./client";
 
 export type TicketStatus = "open" | "waiting" | "assigned" | "closed";
+export type QueueView = "all" | "mine" | "waiting" | "unread" | "urgent";
+export type TicketNote = {
+  id: number;
+  author_id: string;
+  kind: "note" | "transfer";
+  content: string;
+  created_at: number;
+};
 export type TicketMessage = {
   id: number;
   source: "customer" | "agent" | "staff";
@@ -11,6 +19,10 @@ export type TicketMessage = {
 };
 
 export type TicketPreview = {
+  priority?: "normal" | "urgent";
+  waiting_since?: number | null;
+  unread_count?: number;
+  latest_customer_id?: number | null;
   id: string;
   account_id: string;
   title: string;
@@ -26,7 +38,7 @@ export type TicketPreview = {
 
 export type SupportTicket = TicketPreview & { messages: TicketMessage[] };
 export type CustomerTicket = SupportTicket & { refund?: CustomerRefund | null };
-export type StaffTicket = SupportTicket & { refund_supported?: boolean; refund?: RefundCase | null };
+export type StaffTicket = SupportTicket & { refund_supported?: boolean; refund?: RefundCase | null; notes?: TicketNote[] };
 export type TicketListResponse = { tickets: TicketPreview[]; staff_id?: string };
 
 const customerPath = "/api/customer/tickets";
@@ -95,8 +107,22 @@ export const ticketsApi = {
     request<CustomerTicket>(`${ticketPath(customerPath, id)}/messages`, { method: "POST", customerKey, body: { message } }),
   handoff: (customerKey: string, id: string) =>
     request<CustomerTicket>(`${ticketPath(customerPath, id)}/handoff`, { method: "POST", customerKey }),
-  staffList: (status: "active" | "closed", offset: number, signal?: AbortSignal) =>
-    request<TicketListResponse>(`${staffPath}?status=${status}&offset=${offset}&limit=20`, { signal }),
+  staffList: (status: "active" | "closed", offset: number, signal?: AbortSignal, view: QueueView = "all", q = "") => {
+    const params = new URLSearchParams({ status, offset: String(offset), limit: "20" });
+    if (view !== "all") params.set("view", view);
+    if (q) params.set("q", q);
+    return request<TicketListResponse>(`${staffPath}?${params}`, { signal, cache: "no-store" });
+  },
+  team: (id: string, signal: AbortSignal) =>
+    request<{ staff_ids: string[] }>(`${ticketPath(staffPath, id)}/team`, { signal, cache: "no-store" }),
+  transfer: (id: string, staffId: string, reason: string) =>
+    request<StaffTicket>(`${ticketPath(staffPath, id)}/transfer`, { method: "POST", body: { staff_id: staffId, reason } }),
+  note: (id: string, content: string) =>
+    request<StaffTicket>(`${ticketPath(staffPath, id)}/notes`, { method: "POST", body: { content } }),
+  priority: (id: string, priority: "normal" | "urgent") =>
+    request<StaffTicket>(`${ticketPath(staffPath, id)}/priority`, { method: "POST", body: { priority } }),
+  markRead: (id: string, message_id: number, signal: AbortSignal) =>
+    request<{ message_id: number }>(`${ticketPath(staffPath, id)}/read`, { method: "POST", body: { message_id }, signal }),
   staffDetail: (id: string, signal?: AbortSignal) =>
     request<StaffTicket>(ticketPath(staffPath, id), { signal, cache: "no-store" }),
   claim: (id: string) => request<StaffTicket>(`${ticketPath(staffPath, id)}/claim`, { method: "POST" }),

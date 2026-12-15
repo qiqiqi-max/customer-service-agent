@@ -518,7 +518,12 @@ The customer portal at `/customer` uses `X-Customer-Key` from `CUSTOMER_ACCESS_J
 | `GET /api/customer/tickets` and `GET /api/customer/tickets/{id}` | List the customer's tickets and read messages. |
 | `POST /api/customer/tickets/{id}/messages` | Save another customer message. Send a JSON body with `message`. |
 | `POST /api/customer/tickets/{id}/handoff` | Request a human agent. |
-| `GET /api/support/tickets?status=active` | Read the staff queue. Use `status=closed` for completed work. |
+| `GET /api/support/tickets?status=active` | Use `status=closed` for completed work. Filter with `view=all`, `mine`, `waiting`, `unread` or `urgent`. The optional `q` matches a literal substring of an order ID, account ID, ticket ID or title (100 characters maximum). Filters apply before pagination. |
+| `POST /api/support/tickets/{id}/read` | Send `{"message_id":12}` for a customer message in this ticket. Returns the employee's furthest read message ID. |
+| `POST /api/support/tickets/{id}/priority` | The assignee sets `{"priority":"urgent"}` or `{"priority":"normal"}`. |
+| `POST /api/support/tickets/{id}/notes` | The assignee saves private `content` (1–1000 characters). Staff detail and message pages include the latest 50 notes and transfer records, newest first. |
+| `GET /api/support/tickets/{id}/team` | Returns eligible `staff_ids` to the current assignee. Excludes the caller, disabled staff and staff outside the customer's scope. |
+| `POST /api/support/tickets/{id}/transfer` | Send `staff_id` and a `reason` (1–300 characters). Rechecks both employees and the current assignment, records the handoff, and resets the recipient's read cursor in one transaction. |
 | `GET /api/support/tickets/{id}` | Read a ticket and see staff attribution. |
 | `POST /api/support/tickets/{id}/claim` | Claim and take over the ticket. |
 | `POST /api/support/tickets/{id}/messages` | Reply as the assigned staff member. Send a JSON body with `message`. |
@@ -528,6 +533,8 @@ The customer portal at `/customer` uses `X-Customer-Key` from `CUSTOMER_ACCESS_J
 | `GET /api/support/tickets/{id}/review` | Staff-only closed ticket rule report and latest FAQ candidate ID/status. |
 | `POST /api/support/tickets/{id}/faq-preview` | Preview a redacted pair using `{"question_id":12,"answer_id":15}` from the same closed ticket. |
 | `POST /api/support/tickets/{id}/faq` | Submit the same IDs for review. Returns candidate ID/status. No direct publication. |
+
+Staff queue rows include `priority`, `waiting_since` (Unix seconds or null), `unread_count` and `latest_customer_id`. Active tickets sort by urgent priority, then waiting status, then recent activity. The priority, note and transfer endpoints return the updated staff ticket. A stale assignment or unavailable recipient returns 409. A ticket outside the employee's account scope returns 404. Customer responses omit queue metadata and private records.
 
 Order linking returns the refreshed ticket. An identical link is idempotent on an active ticket. Replacing an order or linking after closure returns 409. A new link invalidates the outstanding AI job lease, if any. Ticket reads remain separate from ordinary chat history.
 

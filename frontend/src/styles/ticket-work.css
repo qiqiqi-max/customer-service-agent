@@ -1,0 +1,46 @@
+.queue-search {
+  display: grid;
+  gap: 8px;
+  padding: 0 14px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.queue-search label { position: relative; min-width: 0; }
+.queue-search svg { position: absolute; top: 50%; left: 9px; transform: translateY(-50%); color: var(--muted); }
+.queue-search input, .queue-search select, .work-panel :is(select, textarea) {
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  padding: 7px 10px;
+}
+.queue-search input[type="search"] { padding-left: 30px; font-size: 13px; }
+.ticket-fieldset .ticket-list, .ticket-fieldset .ticket-list button { grid-template-columns: minmax(0, 1fr); }
+.ticket-fieldset .ticket-list span { overflow-wrap: anywhere; }
+.queue-flags, .work-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.queue-flags b { font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.queue-flags .unread { margin-left: auto; padding: 1px 7px; color: white; background: var(--primary); border-radius: 12px; }
+.queue-flags .urgent, .queue-flags .overdue, .work-tools strong, .work-tools [aria-pressed="true"] {
+  color: light-dark(#b63422, #ff9681);
+}
+.ticket-work { border-bottom: 1px solid var(--line); padding: 10px 16px; overflow-wrap: anywhere; }
+.work-tools [aria-expanded="true"] { color: var(--primary); background: var(--primary-soft); }
+.work-panel, .work-panel form { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.work-panel { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--surface-2); }
+.work-panel form button { justify-self: end; }
+.work-panel small { color: var(--muted); line-height: 1.5; }
+.work-panel ol { max-height: 210px; overflow: auto; list-style: none; margin: 0; padding: 0; }
+.work-panel li { border-top: 1px solid var(--line); padding: 8px 0; }
+.work-panel p { margin: 4px 0 0; white-space: pre-wrap; }
+@media (max-width: 760px) {
+  .queue-search :is(input[type="search"], select), .ticket-work :is(button, select, textarea) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .ticket-work { padding: 10px 12px; }
+  .work-tools .btn { padding-inline: 10px; font-size: 14px; }
+}

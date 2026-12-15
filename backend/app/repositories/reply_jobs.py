@@ -147,7 +147,7 @@ def finish(item, response=None, error=None, retryable=False):
         else:
             conn.execute(update(support_tickets).where(
                 support_tickets.c.conversation_id == item.ticket_id
-            ).values(status="waiting", handoff_reason="agent_unavailable"))
+            ).values(status="waiting", handoff_reason="agent_unavailable", waiting_since=now()))
             _transition(conn, item, "failed", error or "EmptyReply")
         conn.execute(update(conversations).where(conversations.c.id == item.ticket_id).values(updated_at=now()))
         publish(conn, item.ticket_id)

@@ -74,6 +74,34 @@ def test_mysql_migration_preserves_existing_faq_candidates(mysql):
     assert any(fk["referred_table"] == "conversations" for fk in inspect(engine).get_foreign_keys("faq_candidates"))
 
 
+def test_mysql_transfer_has_one_winner_and_independent_cursors(mysql):
+    from backend.app.repositories import ticket_work, tickets
+    from backend.staff_access import StaffPrincipal
+
+    accounts = frozenset({"phase6-mysql"})
+    owner, first, second = (StaffPrincipal(name, accounts, False, False)
+                            for name in ("deskA", "deskB", "deskC"))
+    tid, message = tickets.create_ticket("phase6-mysql", "查询订单", "ORD_6%")
+    tickets.claim_ticket(tid, accounts, owner.id)
+    ticket_work.mark_read(tid, owner, message)
+    assert not ticket_work.queue(owner, "active", "unread", tid, 0, 1)
+    assert ticket_work.queue(first, "active", "unread", "ORD_6%", 0, 1)[0]["unread_count"] == 1
+    barrier = Barrier(2)
+
+    def transfer(target):
+        barrier.wait(timeout=5)
+        try:
+            ticket_work.transfer(tid, owner, (owner, first, second), target.id, "核查")
+            return target.id
+        except tickets.TicketConflict:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        winners = [name for name in pool.map(transfer, (first, second)) if name]
+    assert winners == [tickets.get_ticket(tid, accounts)["assignee_id"]]
+    assert len(tickets.get_ticket(tid, accounts, include_notes=True)["notes"]) == 1
+
+
 def test_mysql_ticket_order_and_faq_races(mysql, monkeypatch):
     configure_ticket_access(monkeypatch)
     seed_demo_account("phase5-mysql")

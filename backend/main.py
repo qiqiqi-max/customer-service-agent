@@ -26,7 +26,7 @@ from backend.config import api_keys, language, refund_approver_keys
 from backend.conversation_store import ensure_conversation, get_conversation
 from backend.database import check_migration_head, migrate_database, production_database_url
 from fastapi import Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from backend.llm_provider import ModelProviderError
 from backend.observability import configure_observability, elapsed_ms, log_event, monotonic
@@ -162,6 +162,14 @@ def register_routes(server: BotServer) -> BotServer:
         try:
             response = await call_next(request)
         except Exception as exc:
+            # Arkitect can cancel a handler before Starlette receives response headers.
+            if (isinstance(exc, RuntimeError) and str(exc) == "No response returned."
+                    and await request.is_disconnected()):
+                log_event(
+                    "http.request", request_id=request_id, method=request.method, path=request.url.path,
+                    status_code=499, ok=False, duration_ms=elapsed_ms(started), error_type="ClientDisconnect",
+                )
+                return Response(status_code=499, headers={"X-Request-ID": request_id})
             log_event(
                 "http.request",
                 level="error",

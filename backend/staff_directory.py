@@ -4,7 +4,7 @@ import json
 import secrets
 import time
 
-from sqlalchemy import insert, or_, select, update
+from sqlalchemy import func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.services.ticket_events import publish_many
@@ -119,6 +119,7 @@ def _release_tickets(conn, staff_id: str, retained_accounts: list[str] | None = 
         return
     conn.execute(update(support_tickets).where(support_tickets.c.conversation_id.in_(released)).values(
         status="waiting", assignee_id=None, assigned_at=None, handoff_reason="staff_unavailable",
+        waiting_since=func.coalesce(support_tickets.c.waiting_since, int(time.time())),
     ))
     publish_many(conn, released)
 

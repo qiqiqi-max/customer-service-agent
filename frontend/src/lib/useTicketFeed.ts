@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { ticketsApi } from "../api/tickets";
 import { subscribeTickets } from "../api/ticketEvents";
-import type { CustomerTicket, StaffTicket, TicketListResponse, TicketWindow } from "../api/tickets";
+import type { CustomerTicket, QueueView, StaffTicket, TicketListResponse, TicketWindow } from "../api/tickets";
 
 export const TICKET_PAGE_SIZE = 20;
 
@@ -17,7 +17,7 @@ type TicketFeed<T> = {
 
 export function useTicketFeed(
   customerKey: null, status: "active" | "closed", selectedId: string | null,
-  page: number, mutating: boolean
+  page: number, mutating: boolean, view?: QueueView, q?: string
 ): TicketFeed<StaffTicket>;
 export function useTicketFeed(
   customerKey: string, status: "active" | "closed", selectedId: string | null,
@@ -25,12 +25,13 @@ export function useTicketFeed(
 ): TicketFeed<CustomerTicket>;
 export function useTicketFeed(
   customerKey: string | null, status: "active" | "closed", selectedId: string | null,
-  page: number, mutating: boolean
+  page: number, mutating: boolean, view: QueueView = "all", q = ""
 ): TicketFeed<CustomerTicket | StaffTicket> {
   const [list, setList] = useState<TicketListResponse | null>(null);
   const [detail, setDetail] = useState<TicketWindow | null>(null);
   const current = useRef<TicketWindow | null>(null);
   const [error, setError] = useState("");
+  const [readAttempt, setReadAttempt] = useState(0);
   const [visible, setVisible] = useState(!document.hidden);
   const load = useRef<(older?: boolean) => void>(() => {});
   const refresh = useCallback(() => load.current(), []);
@@ -78,7 +79,7 @@ export function useTicketFeed(
           return;
         }
         const offset = page * TICKET_PAGE_SIZE;
-        const rows = await (customerKey === null ? ticketsApi.staffList(status, offset, signal)
+        const rows = await (customerKey === null ? ticketsApi.staffList(status, offset, signal, view, q)
           : ticketsApi.customerList(customerKey, offset, signal));
         if (signal.aborted) return;
         setList(rows);
@@ -133,10 +134,37 @@ export function useTicketFeed(
       window.clearTimeout(retry);
       load.current = () => {};
     };
-  }, [customerKey, status, selectedId, page, mutating, visible, refresh]);
+  }, [customerKey, status, selectedId, page, mutating, visible, refresh, view, q]);
+
+  const row = customerKey === null ? list?.tickets.find(item => item.id === selectedId) : null;
+  const lastLoaded = detail?.id === selectedId ? detail.messages.at(-1)?.id ?? 0 : 0;
+  const latest = row?.unread_count && row.latest_customer_id && lastLoaded >= row.latest_customer_id
+    ? row.latest_customer_id : null;
+  const staffId = list?.staff_id;
+  useEffect(() => {
+    if (!staffId || !visible || mutating || !selectedId || !latest) return;
+    const controller = new AbortController();
+    void ticketsApi.markRead(selectedId, latest, controller.signal).then(() => {
+      if (controller.signal.aborted) return;
+      setList(current => {
+        if (!current || current.staff_id !== staffId) return current;
+        const tickets = current.tickets.map(item => item.id === selectedId && item.latest_customer_id === latest
+          ? { ...item, unread_count: 0 } : item);
+        return { ...current, tickets: view === "unread" ? tickets.filter(item => item.unread_count) : tickets };
+      });
+      if (view === "unread") refresh();
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("已读状态未同步，请刷新工单。");
+    });
+    return () => controller.abort();
+  }, [staffId, visible, mutating, selectedId, latest, view, refresh, readAttempt]);
 
   return {
-    list, ticket: detail?.id === selectedId ? detail : null, error, refresh,
+    list, ticket: detail?.id === selectedId ? detail : null, error,
+    refresh: () => {
+      if (latest) setReadAttempt(value => value + 1);
+      refresh();
+    },
     older: () => load.current(true),
     update: (ticket: CustomerTicket | StaffTicket) => {
       const keep = current.current?.id === ticket.id ? current.current.messages.length + 1 : 30;
