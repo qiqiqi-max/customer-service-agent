@@ -128,11 +128,9 @@ export function useTicketFeed(
 
     load.current = sync;
     void sync();
-    const refundRefresh = selectedId ? window.setInterval(refresh, 5000) : undefined;
     return () => {
       controller.abort();
       window.clearTimeout(retry);
-      window.clearInterval(refundRefresh);
       load.current = () => {};
     };
   }, [customerKey, status, selectedId, page, mutating, visible, refresh]);

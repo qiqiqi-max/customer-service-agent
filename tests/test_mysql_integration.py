@@ -143,6 +143,7 @@ def test_mysql_concurrent_staff_claims_have_one_winner(mysql, monkeypatch):
 
 def test_mysql_two_tickets_link_one_active_refund(mysql, monkeypatch):
     from backend.app.repositories.tickets import create_ticket as persist_ticket
+    from backend.app.services.ticket_events import head, read_events
 
     engine, _ = mysql
     configure_ticket_access(monkeypatch)
@@ -165,6 +166,11 @@ def test_mysql_two_tickets_link_one_active_refund(mysql, monkeypatch):
         assert len(ids) == 1
         with engine.connect() as conn:
             assert conn.scalar(text("SELECT count(*) FROM refund_requests WHERE order_id=:order"), {"order": order_id}) == 1
+        cursor = head()
+        asyncio.run(approve_refund(ACCOUNT, ids.pop(), "integration-reviewer"))
+        end = head()
+        assert [row.conversation_id for row in read_events({ACCOUNT}, cursor, end)] == sorted([first, second])
+        assert not read_events({ACCOUNT.upper()}, cursor, end)
 
 
 def test_mysql_production_factory_serves_current_schema_with_scoped_access(mysql, monkeypatch):

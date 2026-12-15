@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from sqlalchemy import insert, select, update
 
+from backend.app.services.ticket_events import publish_refund
 from backend.database import account_id_matches, get_engine, in_thread, init_db, orders, refund_requests, write_transaction
 from backend.data.orders import OrderStatus
 from backend.observability import log_event
@@ -220,6 +221,7 @@ def execute_refund(account_id: str, refund_id: str, actor: str | None = None) ->
                 raise RefundError("Refund request status changed concurrently, please retry")
             result = _get_request(conn, refund_id, account_id) or {}
             result["message"] = "Refund executed successfully"
+            publish_refund(conn, account_id, refund_id)
             return _legacy_view(result)
     except _ExecutionBlocked as exc:
         failure = str(exc)
@@ -231,7 +233,7 @@ def execute_refund(account_id: str, refund_id: str, actor: str | None = None) ->
 
     try:
         with write_transaction() as conn:
-            conn.execute(
+            updated = conn.execute(
                 update(refund_requests)
                 .where(
                     refund_requests.c.id == refund_id,
@@ -245,6 +247,8 @@ def execute_refund(account_id: str, refund_id: str, actor: str | None = None) ->
                     failure_reason=failure,
                 )
             )
+            if updated.rowcount == 1:
+                publish_refund(conn, account_id, refund_id)
     except Exception as exc:
         log_event("refund.failure_state_write_failed", level="error", refund_id=refund_id, error_type=type(exc).__name__)
     raise RefundError(failure)
@@ -287,4 +291,5 @@ def _transition_refund(
             raise RefundError("Refund request status changed concurrently, please retry")
         result = _get_request(conn, refund_id, account_id) or {}
         result["message"] = f"Refund request is now {to_status}"
+        publish_refund(conn, account_id, refund_id)
         return _legacy_view(result)

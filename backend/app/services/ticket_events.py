@@ -9,15 +9,36 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 
 from backend.database import (account_id_matches, conversations, get_engine, init_db,
-                      ticket_events as events)
+                              support_tickets, ticket_events as events)
 
 
 def publish(conn, ticket_id):
+    publish_many(conn, [ticket_id])
+
+
+def publish_many(conn, ticket_ids):
+    rows = [{"conversation_id": tid} for tid in dict.fromkeys(ticket_ids)]
+    if not rows:
+        return
     # Auto-increment alone doesn't guarantee commit order across concurrent writers.
     # SQLite already serializes writes. Keep this the last operation in each transaction.
     if conn.dialect.name == "mysql":
         conn.execute(select(events.c.id).where(events.c.id == 1).with_for_update()).scalar_one()
-    conn.execute(events.insert().values(conversation_id=ticket_id))
+    conn.execute(events.insert(), rows)
+
+
+def publish_refund(conn, account_id, refund_id):
+    # A refund can be shared by several tickets. Use a current read even if
+    # execution opened a MySQL snapshot before the last link committed.
+    ids = conn.scalars(
+        select(support_tickets.c.conversation_id)
+        .select_from(support_tickets.join(conversations))
+        .where(support_tickets.c.refund_id == refund_id,
+               account_id_matches(conversations.c.account_id, account_id))
+        .order_by(support_tickets.c.conversation_id)
+        .with_for_update(read=True)
+    )
+    publish_many(conn, ids)
 
 
 def head():

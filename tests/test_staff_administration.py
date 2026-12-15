@@ -108,6 +108,7 @@ def test_admin_import_authorization_and_commits(admin_client, monkeypatch):
 @pytest.mark.parametrize("changes", [{"enabled": False}, {"accounts": ["other-account"]}])
 def test_losing_scope_releases_claimed_work(admin_client, changes):
     from backend.app.repositories.tickets import create_ticket
+    from backend.app.services.ticket_events import head, read_events
 
     employee = admin_client.post("/api/admin/staff", headers=ADMIN, json={
         "id": "assignee-test-" + next(iter(changes)), "role": "agent", "accounts": ["work-account"],
@@ -117,7 +118,9 @@ def test_losing_scope_releases_claimed_work(admin_client, changes):
     path = f"/api/support/tickets/{ticket_id}"
     assert admin_client.post(path + "/claim", headers=key).status_code == 200
     employee_path = "/api/admin/staff/" + employee["staff"]["id"]
+    cursor = head()
     assert admin_client.patch(employee_path, headers=ADMIN, json=changes).status_code == 200
+    assert [row.conversation_id for row in read_events({"work-account"}, cursor, head())] == [ticket_id]
     waiting = admin_client.get(path, headers=ORDINARY).json()
     assert waiting["status"] == "waiting" and waiting["assignee_id"] is None
     assert admin_client.post(path + "/claim", headers=ORDINARY).status_code == 200

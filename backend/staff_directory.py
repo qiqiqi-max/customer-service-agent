@@ -7,6 +7,7 @@ import time
 from sqlalchemy import insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
+from backend.app.services.ticket_events import publish_many
 from backend.database import staff_passwords, account_id_matches, conversations, get_engine, managed_staff, support_tickets
 from backend.staff_login import password_hash, revoke_sessions, set_password
 from backend.staff_access import StaffPrincipal, key_digest
@@ -104,7 +105,7 @@ def _update(staff_id: str, values: dict, actor: str) -> dict:
 
 
 def _release_tickets(conn, staff_id: str, retained_accounts: list[str] | None = None) -> None:
-    statement = update(support_tickets).where(
+    statement = select(support_tickets.c.conversation_id).where(
         support_tickets.c.status == "assigned",
         account_id_matches(support_tickets.c.assignee_id, staff_id),
     )
@@ -113,9 +114,13 @@ def _release_tickets(conn, staff_id: str, retained_accounts: list[str] | None = 
         statement = statement.where(
             support_tickets.c.conversation_id.in_(select(conversations.c.id).where(~retained)),
         )
-    conn.execute(statement.values(
+    released = conn.scalars(statement.order_by(support_tickets.c.conversation_id).with_for_update()).all()
+    if not released:
+        return
+    conn.execute(update(support_tickets).where(support_tickets.c.conversation_id.in_(released)).values(
         status="waiting", assignee_id=None, assigned_at=None, handoff_reason="staff_unavailable",
     ))
+    publish_many(conn, released)
 
 
 def _public_fields():

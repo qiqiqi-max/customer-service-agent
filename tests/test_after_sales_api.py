@@ -14,6 +14,7 @@ from backend.data.orders import OrderStatus
 from backend.database import get_engine, orders, refund_requests
 from tests.test_support_tickets import ACCOUNT, AGENT, CUSTOMER, OTHER_ACCOUNT, OTHER_CUSTOMER, configure_ticket_access
 from backend.app.repositories.tickets import create_ticket
+from backend.app.services.ticket_events import head, read_events
 
 
 SUPERVISOR = {"X-API-Key": "after-sales-supervisor-test"}
@@ -51,6 +52,7 @@ def test_assignee_requests_refund_and_customer_tracks_after_closure(sales_client
     assert client.post(path, headers=AGENT, json={"reason": "商品损坏"}).status_code == 409
     assert client.post(path, headers=OTHER_SUPERVISOR, json={"reason": "商品损坏"}).status_code == 404
     assert client.post(f"/api/support/tickets/{ticket_id}/claim", headers=AGENT).status_code == 200
+    cursor = head()
     submitted = client.post(path, headers=AGENT, json={"reason": "商品损坏"})
     assert submitted.status_code == 200
     refund = submitted.json()["refund"]
@@ -69,6 +71,9 @@ def test_assignee_requests_refund_and_customer_tracks_after_closure(sales_client
     assert client.post(resource + "/execute", headers=OTHER_SUPERVISOR, json=body).status_code == 403
     assert client.post(resource + "/execute", headers=SUPERVISOR, json=body).status_code == 200
     assert_local_execution_is_unchanged_after_retry(client, refund["id"], resource, body)
+    # Link, approve, execute. Retries and rejected actions must not add events.
+    assert [row.conversation_id for row in read_events({ACCOUNT}, cursor, head())] == [ticket_id] * 3
+    assert not read_events({OTHER_ACCOUNT}, cursor, head())
     assert client.post(f"/api/support/tickets/{ticket_id}/close", headers=AGENT).status_code == 200
     customer_path = f"/api/customer/tickets/{ticket_id}"
     assert client.get(customer_path, headers=OTHER_CUSTOMER).status_code == 404
@@ -97,7 +102,11 @@ def test_failure_review_is_scoped_and_keeps_the_failure_terminal(sales_client):
     review_path = f"{queue_path}/refunds/{refund_id}/review-failure"
     assert client.post(review_path, headers=AGENT, json={"note": "已核对"}).status_code == 403
     assert client.post(review_path, headers=OTHER_SUPERVISOR, json={"note": "已核对"}).status_code == 404
-    response = client.post(review_path, headers=SUPERVISOR, json={"note": "已核对订单，交由售后跟进。"})
+    cursor = head()
+    review = {"note": "已核对订单，交由售后跟进。"}
+    response = client.post(review_path, headers=SUPERVISOR, json=review)
+    assert client.post(review_path, headers=SUPERVISOR, json=review).status_code == 200
+    assert [row.conversation_id for row in read_events({ACCOUNT}, cursor, head())] == [ticket_id]
     assert response.status_code == 200
     assert response.json()["refund"]["status"] == "failed"
     assert response.json()["refund"]["reviewed_by"] == "supervisor-sales"
@@ -159,10 +168,38 @@ def test_conflicting_order_state_moves_approved_refund_to_failure_review(sales_c
     refund_id, path = approved_application(sales_client, order_id)
     with get_engine().begin() as conn:
         conn.execute(update(orders).where(orders.c.order_id == order_id).values(status=OrderStatus.REFUNDED.value))
+    cursor = head()
     assert sales_client.post(path + "/execute", headers=SUPERVISOR, json={"account_id": ACCOUNT}).status_code == 409
     queue = sales_client.get("/api/support/after-sales", headers=SUPERVISOR).json()["refunds"]
     refund = next(row for row in queue if row["id"] == refund_id)
     assert refund["status"] == "failed" and refund["failure_reason"]
+    assert [row.conversation_id for row in read_events({ACCOUNT}, cursor, head())] == [refund["ticket_id"]]
+
+
+def test_refund_rejection_and_notification_commit_together(sales_client, monkeypatch):
+    from backend.app.services import ticket_events
+
+    ticket = linked_ticket("reject-atomic")
+    path = f"/api/support/tickets/{ticket}"
+    assert sales_client.post(path + "/claim", headers=AGENT).is_success
+    refund = sales_client.post(path + "/refund", headers=AGENT, json={"reason": "售后申请"}).json()["refund"]
+    resource = "/api/refunds/" + refund["id"]
+    body = {"account_id": ACCOUNT}
+    cursor = head()
+    publish = ticket_events.publish_many
+
+    def fail_after_insert(conn, ids):
+        publish(conn, ids)
+        raise RuntimeError("rollback probe")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ticket_events, "publish_many", fail_after_insert)
+        with pytest.raises(RuntimeError, match="rollback probe"):
+            sales_client.post(resource + "/reject", headers=SUPERVISOR, json=body)
+    assert sales_client.get(resource, headers=AGENT, params=body).json()["status"] == "pending_approval"
+    assert not read_events({ACCOUNT}, cursor, head())
+    assert sales_client.post(resource + "/reject", headers=SUPERVISOR, json=body).is_success
+    assert [row.conversation_id for row in read_events({ACCOUNT}, cursor, head())] == [ticket]
 
 
 @pytest.mark.parametrize("provider", ["local", "database"])

@@ -4,6 +4,7 @@ from typing import Literal
 
 from sqlalchemy import LargeBinary, cast, false, or_, select, update
 
+from backend.app.services.ticket_events import publish, publish_refund
 from backend.data.refunds import (
     ACTIVE_STATUSES, RefundStatus, _get_request, _now, create_refund_request_in_transaction, safe_failure_reason,
 )
@@ -42,6 +43,7 @@ def request_ticket_refund(ticket_id: str, accounts: frozenset[str], staff_id: st
         conn.execute(update(support_tickets).where(
             support_tickets.c.conversation_id == ticket["id"],
         ).values(refund_id=refund["id"]))
+        publish(conn, ticket["id"])
         return _refund_view(refund, ticket["id"])
 
 
@@ -84,6 +86,7 @@ def review_refund_failure(refund_id: str, accounts: frozenset[str], staff_id: st
         now = _now()
         audit = {"reviewed_by": staff_id, "reviewed_at": now, "review_note": note, "updated_at": now}
         conn.execute(update(refund_requests).where(refund_requests.c.id == row["id"]).values(**audit))
+        publish_refund(conn, row["account_id"], row["id"])
         return _refund_view({**row, **audit}, row["ticket_id"])
 
 
@@ -113,7 +116,9 @@ def _linked_refund(conn, ticket: dict, *, lock: bool = False) -> dict | None:
     refund_id = conn.scalar(query)
     if refund_id is None:
         return None
-    refund = _get_request(conn, refund_id, ticket["account_id"], lock=lock)
+    # An existing link is read-only here. Refund transitions lock the refund
+    # before notifying linked tickets, so don't take those locks in reverse.
+    refund = _get_request(conn, refund_id, ticket["account_id"])
     if refund is None:
         raise TicketNotFound
     return _refund_view(refund, ticket["id"])

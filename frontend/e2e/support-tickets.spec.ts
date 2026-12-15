@@ -31,10 +31,10 @@ test("customer and staff complete an actual persisted support ticket", async ({ 
   await page.getByRole("button", { name: "发送消息" }).click();
   await expect(page.getByRole("log").getByText("智能客服")).toBeVisible();
   await expect.poll(() => reads.some(url => url.endsWith("/events"))).toBe(true);
-  // Allow a 5s refund refresh, but require a quiet gap longer than the 2.5s fallback poll.
+  // A healthy stream must stay idle beyond both the fallback and the old 5s refund poll.
   lastReadAt = Date.now();
-  await expect.poll(() => Date.now() - lastReadAt, { timeout: 9500, intervals: [150] })
-    .toBeGreaterThanOrEqual(3100);
+  await expect.poll(() => Date.now() - lastReadAt, { timeout: 12000, intervals: [150] })
+    .toBeGreaterThanOrEqual(5500);
   await page.getByRole("button", { name: "转人工" }).click();
   await expect(page.getByRole("status").filter({ hasText: "等待人工" })).toBeVisible();
 
