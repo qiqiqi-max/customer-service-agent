@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -11,7 +12,17 @@ from time import perf_counter
 CASES = Path(__file__).with_name("cases.json")
 
 
-async def evaluate(cases):
+def _ratio(numerator, count):
+    return numerator / count if count else None
+
+
+def _percentile(samples, fraction):
+    if not samples:
+        return None
+    return round(sorted(samples)[math.ceil(len(samples) * fraction) - 1], 2)
+
+
+async def evaluate(cases, *, synthetic=False):
     from arkitect.types.llm.model import ArkChatRequest, ArkMessage
     from backend.app.agents.support import support_chat
     from backend.database import get_engine, faq_documents, init_db
@@ -61,7 +72,7 @@ async def evaluate(cases):
             metadata={"account_id": account, "support_functions": ["order_check", "package_track"]})
         start = perf_counter()
         replies = [r async for r in support_chat(request, ticket_id=f"eval-{i}")]
-        elapsed.append(round((perf_counter() - start) * 1000, 1))
+        elapsed.append(round((perf_counter() - start) * 1000, 3))
         response = replies[-1]
         called = [tool.name for action in (response.bot_usage.action_details if response.bot_usage else [])
                   for tool in action.tool_details if tool.name not in ("mysql_retrieval", "dify_retrieval")]
@@ -74,17 +85,28 @@ async def evaluate(cases):
         if not passed:
             failures.append(query)
 
-    return {
+    report = {
         "queries": len(cases["queries"]), "agent_cases": len(cases["agent"]),
-        "recall_at_5": sum(1 <= rank <= 5 for rank in ranks) / len(ranks),
-        "mrr": sum(1 / r for r in ranks if r) / len(ranks),
-        "no_hit_accuracy": sum(negatives) / len(negatives),
+        "total_cases": len(cases["queries"]) + len(cases["agent"]),
+        "recall_at_5": _ratio(sum(1 <= rank <= 5 for rank in ranks), len(ranks)),
+        "mrr": _ratio(sum(1 / r for r in ranks if r), len(ranks)),
+        "no_hit_accuracy": _ratio(sum(negatives), len(negatives)),
         "unpublished_faq_excluded": unpublished_excluded,
         "unpublished_faq_cases": len(withheld),
-        "tool_accuracy": sum(tools) / len(tools),
-        "refund_handoff": sum(handoffs) / len(handoffs),
+        "tool_accuracy": _ratio(sum(tools), len(tools)),
+        "refund_handoff": _ratio(sum(handoffs), len(handoffs)),
         "latency_ms": elapsed, "failures": failures,
     }
+    if synthetic:
+        from backend.evaluations.checks import run_synthetic
+        extra = await run_synthetic()
+        failures.extend(extra.pop("failures"))
+        elapsed.extend(extra.pop("latency_ms"))
+        report["total_cases"] += sum(group["total"] for group in extra["groups"].values())
+        report["synthetic"] = extra
+    report["agent_p50_ms"] = _percentile(elapsed, 0.50)
+    report["agent_p95_ms"] = _percentile(elapsed, 0.95)
+    return report
 
 
 def main():
@@ -100,7 +122,10 @@ def main():
         from backend.database import dispose_engines
         from backend.observability import reset_observability
         try:
-            report = asyncio.run(evaluate(json.loads(args.cases.read_text(encoding="utf8"))))
+            report = asyncio.run(evaluate(
+                json.loads(args.cases.read_text(encoding="utf8")),
+                synthetic=not args.live and args.cases.resolve() == CASES.resolve(),
+            ))
         finally:
             dispose_engines()
             reset_observability()

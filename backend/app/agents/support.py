@@ -4,6 +4,7 @@
 import asyncio
 import json
 from backend.agent_tools import build_openai_tools, build_tool_executor
+from backend.app.agents.refund_confirmation import RefundConfirmation
 from arkitect.core.component.llm import BaseChatLanguageModel
 from arkitect.telemetry.trace import task
 from arkitect.types.llm.model import (
@@ -141,11 +142,22 @@ async def _generate(request, ticket_id, conversation_id, account_id, trace):
         meta_data.get("support_functions"), customer_portal=ticket_id is not None,
         text=latest if isinstance(latest, str) else "",
     )
+    refund_enabled = "order_refund" in functions
+    confirmation = RefundConfirmation.from_messages(account_id, request.messages) if refund_enabled else None
+    if refund_enabled and confirmation is None:
+        functions.remove("order_refund")
     products = meta_data.get("product_list")
     if products is None:
         products = [*await asyncio.to_thread(get_products)]
 
-    tools, system_prompt = register_support_functions(functions, products, account_id)
+    tools, system_prompt = register_support_functions(functions, products, account_id, confirmation=confirmation)
+    if refund_enabled and confirmation is None:
+        system_prompt += (
+            "\n顾客要求办理退款时，请其核对订单号后单独回复「确认退款 订单号」。本轮不能提交申请。"
+            if language == "zh" else
+            "\nFor refund requests ask the customer to verify the order ID and reply only 'confirm refund ORDER_ID'. "
+            "Do not submit a request this turn."
+        )
     if ticket_id is not None:
         system_prompt = (
             "你是商家的在线客服。依据商品资料及实际查询结果回答客户。"
@@ -217,7 +229,7 @@ async def _generate(request, ticket_id, conversation_id, account_id, trace):
         provider_kwargs = {
             "trace": trace,
             "tools": available_tools,
-            "tool_executor": build_tool_executor(account_id, allowed),
+            "tool_executor": build_tool_executor(account_id, allowed, confirmation=confirmation),
         }
         if not request.stream:
             response = await run_openai_compatible_chat(provider_messages, **provider_kwargs)

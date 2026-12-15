@@ -45,7 +45,6 @@ SYSTEM_PROMPT_ZH = """
 只介绍或推荐货架内的商品，根据顾客用途和偏好解释有依据的差异。对投诉先表示理解，再给出实际可行的建议。
 可以根据资料回答一般售后问题。办理业务须在功能范围内，只有实际提供的工具可以使用。
 顾客要求查询具体订单或物流时，分别使用 order_check 或 pack_track。多笔订单分开说明，订单不明确时先请顾客确认。
-只有顾客明确要求退款、已核对订单且顾客确认后，才可使用 order_refund 创建待人工审核的申请。
 """
 
 SYSTEM_PROMPT_EN = """
@@ -53,8 +52,7 @@ You are an e-commerce support agent. Politely decline unrelated or prohibited re
 Only describe or recommend products in the supplied range. Compare verified attributes relevant to the customer's needs.
 Acknowledge complaints and suggest practical next steps. General return policy questions can be answered from the excerpts.
 Use only available tools. Check actual order and delivery status with order_check and pack_track when requested.
-List multiple orders separately. Resolve ambiguity and obtain explicit confirmation of the order and refund request
-before using order_refund to submit a request for manual approval.
+List multiple orders separately and resolve ambiguity before taking action.
 """
 
 
@@ -88,10 +86,12 @@ FUNCTION_MAP = FUNCTION_MAP_ZH if language == "zh" else FUNCTION_MAP_EN
 
 def is_return_policy_question(text: str) -> bool:
     text = text.casefold()
+    if re.search(r"(?:直接|立即|马上|帮我|给我)(?:申请|办理)?(?:退货|退款)", text):
+        return False
     return any(word in text for word in ("退货", "退款", "换货", "售后", "return", "refund", "exchange")) and any(
         word in text for word in (
             "流程", "凭证", "材料", "条件", "政策", "规则", "怎么申请", "如何申请",
-            "policy", "documents", "process", "requirements", "how to",
+            "运费", "多久到账", "几天到账", "policy", "documents", "process", "requirements", "how to",
         )
     )
 
@@ -121,7 +121,7 @@ def support_functions_for_turn(functions: list[str] | None, *, customer_portal: 
 
 
 def register_support_functions(
-    functions: list, products: list, account_id: str
+    functions: list, products: list, account_id: str, *, confirmation=None,
 ) -> Tuple[List[Callable], str]:
     # Use the appropriate language for the prompt
     prompts = f"""{SYSTEM_PROMPT}
@@ -137,7 +137,10 @@ def register_support_functions(
         tools.append(get_order_check_fn(account_id))
     if "package_track" in functions:
         tools.append(get_pack_track_fn(account_id))
-    if "order_refund" in functions:
-        tools.append(get_order_refund_fn(account_id))
+    if "order_refund" in functions and confirmation is not None:
+        tools.append(get_order_refund_fn(account_id, confirmation))
+        prompts += ("顾客本轮已确认退款。只可为确认的订单提交一次待人工审核的申请。"
+                    if language == "zh" else
+                    "The customer confirmed this turn. Submit only the confirmed order for manual review once.")
 
     return tools, prompts

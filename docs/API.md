@@ -85,8 +85,12 @@ can show order, logistics, refund, and knowledge-base results in the right panel
 
 ## Refund Approval Flow
 
-The `order_refund` tool creates a refund request for manual approval. It does
-not directly mark an order as refunded.
+The `order_refund` tool creates a request for manual approval. It does
+not directly mark an order as refunded. The workbench requires an enabled
+refund function and a complete current user message of `确认退款 ORD-2` or
+`confirm refund ORD-2` (replace `ORD-2` with the exact, case-sensitive order ID).
+The backend verifies the order for the current account and permits at most
+one submission per turn. Historical messages do not authorize a new request.
 
 ```text
 pending_approval -> approved -> executed
@@ -182,6 +186,14 @@ phrase or at least two matching terms. The backend skips index entries and
 unmatched model numbers, removes duplicates, and keeps up to four Dify excerpts.
 Locally reviewed FAQs are added separately. The model receives the text, while
 the retrieval trace retains document IDs and scores.
+
+For implicit product questions, local FAQ and Dify retrieval use the nearest
+unambiguous product name or model from the last six user messages, including
+the current one. Supply previous turns in `history` on the business chat API.
+Only the extracted references and current question are sent to retrieval.
+An ambiguous follow-up produces a `context_clarification` trace instead of
+retrieving guesses. A timeout or malformed response from one Dify dataset
+does not discard the other dataset or locally reviewed FAQs.
 
 ### Dify document ownership
 
@@ -419,8 +431,8 @@ Omitting `support_functions` enables the default set. Passing `[]` disables
 order, tracking and refund tools. Shipping queries can use `order_check` to
 identify the order. Recognized return policy questions suppress refund requests
 and allow explicitly requested lookups. Customer tickets never expose the
-refund tool. In mock workbench chats, use `confirm refund ORD-2` with an
-existing order ID to submit a request for manual approval.
+refund tool. The [confirmation rule](#refund-approval-flow) applies to mock,
+default SDK and OpenAI-compatible workbench chats.
 
 Response:
 

@@ -82,6 +82,7 @@ def test_default_sdk_returns_and_persists_actual_business_tool_results(
     monkeypatch, sdk_orders, tool_name, streaming,
 ):
     fixture = sdk_orders
+    message = f"确认退款 {fixture['pending']}" if tool_name == 'order_refund' else '测试业务工具'
     arguments = {
         'order_check': {'order_id': fixture['shipped'], 'product': ''},
         'pack_track': {'order_id': fixture['shipped'], 'tracking_number': ''},
@@ -97,7 +98,7 @@ def test_default_sdk_returns_and_persists_actual_business_tool_results(
             monkeypatch.setattr(get_client_pool(), 'clients', {'ark': client})
             if streaming:
                 request = ArkChatRequest(stream=True, model='test',
-                    messages=[ArkMessage(role='user', content='测试业务工具')],
+                    messages=[ArkMessage(role='user', content=message)],
                     metadata={'account_id': fixture['account'], 'support_functions': functions,
                               'product_list': ['SDK测试商品']})
                 chunks = [chunk async for chunk in main.custom_support_chat.__wrapped__(request)]
@@ -105,7 +106,7 @@ def test_default_sdk_returns_and_persists_actual_business_tool_results(
                 conversation_id = chunks[-1].metadata['conversation_id']
             else:
                 response = await main.api_chat(main.BusinessChatRequest(
-                    message='测试业务工具', account_id=fixture['account'],
+                    message=message, account_id=fixture['account'],
                     support_functions=functions, product_list=['SDK测试商品']))
                 usage, conversation_id = response['bot_usage'], response['conversation_id']
 
@@ -198,7 +199,7 @@ def test_failed_sdk_tool_attempt_is_persisted(monkeypatch, sdk_orders):
             monkeypatch.setattr(get_client_pool(), 'clients', {'ark': client})
             with pytest.raises(Exception):
                 await main.api_chat(main.BusinessChatRequest(
-                    message='测试失败的退款工具', account_id=fixture['account'],
+                    message='确认退款 missing-order', account_id=fixture['account'],
                     support_functions=['order_refund'], product_list=['SDK测试商品']))
             listed = await main.conversations(account_id=fixture['account'])
             history = await main.conversation_tool_calls(listed['conversations'][0]['id'], fixture['account'])

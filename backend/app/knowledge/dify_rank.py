@@ -14,17 +14,14 @@ _ANSWER = re.compile(r"(?:标准回答|答案|回答|answer)\s*:\s*\S")
 _FAQ_HEADER = re.compile(r"^\s*account_id:[^\n]*\nscore:[^\n]*\n(?=question:)", re.I)
 # Product names alone can swamp the actual question in a similarity search.
 _TOPICS = (
-    ("尺寸", "长宽高", "厘米", "毫米", "容积", "容量", "大小", "多宽", "多高", "多长"),
     ("退货", "退款", "换货", "售后", "质量问题", "凭证", "退换"),
     ("物流", "快递", "发货", "运单", "配送", "签收"),
-    ("价格", "优惠", "多少钱", "折扣", "售价", "预算"),
-    ("适配", "兼容", "型号", "车型", "支持哪些"),
     ("充不上", "充不了", "无法充", "不充电", "对位", "供电", "手机壳"),
 )
 
 
 def _topics(text):
-    return {group for group in _TOPICS if any(term in text for term in group)}
+    return hybrid.attributes(text) | {group[0] for group in _TOPICS if any(term in text for term in group)}
 
 
 def evidence_text(content: str) -> str:

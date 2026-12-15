@@ -11,11 +11,12 @@
 
 from typing import Callable
 
+from backend.app.agents.refund_confirmation import RefundConfirmation
 from backend.business_services import get_business_service
 from pydantic import Field
 
 
-def get_order_refund_fn(account_id: str) -> Callable:
+def get_order_refund_fn(account_id: str, confirmation: RefundConfirmation | None = None) -> Callable:
     async def order_refund(
         order_id: str = Field(
             description="Order ID, must be provided by user", default=""
@@ -25,9 +26,12 @@ def get_order_refund_fn(account_id: str) -> Callable:
         ),
     ):
         """
-        Use this function when a refund is needed. User must provide the order ID.
+        Submit a confirmed refund request for manual review. This does not issue a refund.
         """
-        service = get_business_service()
-        return await service.refund_order(account_id, order_id, reason)
+        if confirmation is None:
+            return {"error": "Refund confirmation required"}
+        return await confirmation.submit(
+            get_business_service(), account_id, order_id, reason if isinstance(reason, str) else "",
+        )
 
     return order_refund

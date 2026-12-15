@@ -1,4 +1,3 @@
-import re
 import time
 from pathlib import Path
 from typing import AsyncIterable, List
@@ -12,9 +11,11 @@ from arkitect.types.llm.model import (
     BotUsage,
     ToolDetail,
 )
+from backend.app.agents.refund_confirmation import RefundConfirmation
 from backend.business_services import get_business_service
 from backend.config import language
 from backend.data.product import get_products
+from backend.data.refunds import RefundError
 from backend.tools.tools import is_return_policy_question, support_functions_for_turn
 from volcenginesdkarkruntime.types.chat.chat_completion import Choice
 from volcenginesdkarkruntime.types.chat.chat_completion_chunk import Choice as ChunkChoice
@@ -72,7 +73,10 @@ async def make_mock_chat_response(request: ArkChatRequest, *, customer_portal: b
         elif "order_refund" not in selected_functions:
             answer = "请在订单详情的售后入口申请退款。" if language == "zh" else "Request a refund from order details."
         else:
-            answer = await _mock_refund(service, account_id, text, tool_details)
+            answer = await _mock_refund(service, account_id, request.messages, tool_details)
+    elif customer_portal and any(word in text for word in ("投诉", "转人工", "赔偿")):
+        answer = ("请点击「转人工」，由人工客服跟进您的诉求。"
+                  if language == "zh" else "Please request a human agent for further assistance.")
     elif _mentions_logistics(text, lowered) and "package_track" in selected_functions:
         if linked_order_id:
             order = await service.get_order(account_id, linked_order_id)
@@ -107,7 +111,7 @@ async def make_mock_chat_response(request: ArkChatRequest, *, customer_portal: b
         tool_details.append(
             ToolDetail(
                 name="order_check",
-                input={"account_id": account_id},
+                input={"account_id": account_id, **({"order_id": linked_order_id} if linked_order_id else {})},
                 output=order_result,
                 created_at=_now_ms(),
                 completed_at=_now_ms(),
@@ -160,8 +164,15 @@ async def make_mock_chat_response(request: ArkChatRequest, *, customer_portal: b
             )
 
     if policy:
-        guidance = ("请在订单详情的售后入口查看退货条件，按页面提示选择原因并上传所需凭证。"
-                    if language == "zh" else "Check the return conditions in order details and follow the instructions for supporting documents.")
+        if "运费" in text:
+            guidance = ("退货运费由谁承担取决于退货原因，请在订单详情的售后入口核对运费说明。"
+                        if language == "zh" else "Check the return shipping terms for your return reason in order details.")
+        elif "到账" in text:
+            guidance = ("退款到账时间取决于支付渠道，请在订单详情的售后入口查看退款进度和预计到账时间。"
+                        if language == "zh" else "Refund timing varies by payment method. Check the estimate in order details.")
+        else:
+            guidance = ("请在订单详情的售后入口查看退货条件，按页面提示选择原因并上传所需凭证。"
+                        if language == "zh" else "Check the return conditions in order details and follow the instructions for supporting documents.")
         answer = "\n".join(filter(None, (guidance, answer)))
 
     bot_usage = BotUsage(
@@ -302,17 +313,18 @@ def _mentions_refund(text: str, lowered: str) -> bool:
     return "退款" in text or "退货" in text or "refund" in lowered or "return" in lowered
 
 
-async def _mock_refund(service, account_id: str, text: str, details: List[ToolDetail]) -> str:
+async def _mock_refund(service, account_id: str, messages, details: List[ToolDetail]) -> str:
     # Even the mock agent uses the configured business service, which can persist requests.
-    confirmation = re.fullmatch(r"(?:确认退款|confirm refund)\s+([\w.-]+)", text.strip(), re.I)
+    confirmation = RefundConfirmation.from_messages(account_id, messages)
     if not confirmation:
         return ("如需提交退款申请，请核对订单号后回复「确认退款 订单号」。"
                 if language == "zh" else "To submit a request, reply 'confirm refund' followed by the order ID.")
-    order_id = confirmation[1]
-    order = await service.get_order(account_id, order_id)
-    if not isinstance(order, dict) or order.get("order_id") != order_id:
-        return "未找到该订单，请核对订单号。" if language == "zh" else "Order not found. Check the order ID."
-    result = await service.refund_order(account_id, order_id, "mock refund request")
+    order_id = confirmation.order_id
+    try:
+        result = await confirmation.submit(service, account_id, order_id, "mock refund request")
+    except RefundError:
+        return ("未找到可申请退款的订单，请核对订单号和售后状态。" if language == "zh"
+                else "No eligible order found. Check the order ID and refund status.")
     details.append(ToolDetail(name="order_refund", input={"order_id": order_id}, output=result))
     if isinstance(result, dict) and result.get("status") == "pending_approval":
         return ("退款申请待人工审核，尚未退款。" if language == "zh"

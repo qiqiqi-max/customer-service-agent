@@ -94,6 +94,11 @@ class TestAgentTools(unittest.IsolatedAsyncioTestCase):
             }
         )
 
+        from backend.app.agents.refund_confirmation import RefundConfirmation
+        confirmation = RefundConfirmation.from_messages(account_id, [
+            {"role": "user", "content": f"确认退款 {orders[0]['order_id']}"}
+        ])
+        executor = build_tool_executor(account_id, confirmation=confirmation)
         refund = await executor(
             {
                 "id": "call_2",

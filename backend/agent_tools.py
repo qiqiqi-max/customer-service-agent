@@ -2,6 +2,7 @@ import json
 from typing import Any, Awaitable, Callable
 
 from arkitect.types.llm.model import ToolDetail
+from backend.app.agents.refund_confirmation import RefundConfirmation
 from backend.business_services import get_business_service
 from backend.observability import elapsed_ms, log_event, monotonic
 
@@ -100,7 +101,10 @@ def build_openai_tools(functions: list[str] | None) -> list[dict]:
     return tools
 
 
-def build_tool_executor(account_id: str, allowed_tools: frozenset[str] | None = None) -> ToolExecutor:
+def build_tool_executor(
+    account_id: str, allowed_tools: frozenset[str] | None = None, *,
+    confirmation: RefundConfirmation | None = None,
+) -> ToolExecutor:
     async def execute(tool_call: dict) -> Any:
         name = _tool_name(tool_call)
         if allowed_tools is not None and name not in allowed_tools:
@@ -113,7 +117,12 @@ def build_tool_executor(account_id: str, allowed_tools: frozenset[str] | None = 
             elif name == "pack_track":
                 output = await _pack_track(account_id, arguments)
             elif name == "order_refund":
-                output = await _order_refund(account_id, arguments)
+                if confirmation is None:
+                    return {"error": "Refund confirmation required"}
+                output = await confirmation.submit(
+                    get_business_service(), account_id, str(arguments.get("order_id") or ""),
+                    str(arguments.get("reason") or ""),
+                )
             else:
                 output = {"error": f"Unsupported tool: {name}"}
         except Exception as exc:
@@ -189,10 +198,3 @@ async def _pack_track(account_id: str, arguments: dict) -> Any:
     order_id = str(arguments.get("order_id") or "")
     tracking_number = str(arguments.get("tracking_number") or "")
     return await service.get_tracking(account_id, order_id, tracking_number)
-
-
-async def _order_refund(account_id: str, arguments: dict) -> Any:
-    service = get_business_service()
-    order_id = str(arguments.get("order_id") or "")
-    reason = str(arguments.get("reason") or "")
-    return await service.refund_order(account_id, order_id, reason)
