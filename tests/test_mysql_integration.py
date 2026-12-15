@@ -74,6 +74,45 @@ def test_mysql_migration_preserves_existing_faq_candidates(mysql):
     assert any(fk["referred_table"] == "conversations" for fk in inspect(engine).get_foreign_keys("faq_candidates"))
 
 
+def test_mysql_reply_review_serializes_edits_and_preserves_chat(mysql):
+    from backend.app.repositories import reply_review, ticket_work, tickets
+    from backend.conversation_store import append_message
+    from backend.database import get_engine
+    from backend.staff_access import StaffPrincipal
+
+    account = "review-mysql"
+    staff = StaffPrincipal("review-owner", frozenset({account}), False, False)
+    tid, _ = tickets.create_ticket(account, "第一问", None)
+    with get_engine().begin() as conn:
+        first = append_message(conn, tid, "assistant", "第一答", {"source": "agent"})
+        append_message(conn, tid, "user", "第二问", {"source": "customer"})
+        second = append_message(conn, tid, "assistant", "第二答", {"source": "agent"})
+    tickets.claim_ticket(tid, staff.accounts, staff.id)
+    before = tickets.get_ticket(tid, staff.accounts)
+    latest = reply_review.page(tid, staff, None, 1, False)
+    assert latest["has_more"] and latest["items"][0]["question"] == "第二问"
+    assert reply_review.page(tid, staff, second, 1, False)["items"][0]["message_id"] == first
+    barrier = Barrier(2)
+
+    def correct(comment):
+        barrier.wait(timeout=5)
+        try:
+            return reply_review.save(tid, staff, first, "needs_fix", "knowledge", comment, 0)
+        except tickets.TicketConflict:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        saved = [item for item in pool.map(correct, ("核对保修期", "核对适用型号")) if item]
+    assert len(saved) == 1 and saved[0]["revision"] == 1
+    assert ticket_work.queue(staff, "active", "needs_fix", tid, 0, 10)[0]["review_pending"] == 1
+    flagged = reply_review.page(tid, staff, None, 1, True)
+    assert not flagged["has_more"] and flagged["items"][0]["feedback"] == saved[0]
+    resolved = reply_review.save(tid, staff, first, "resolved", None, "", 1)
+    assert resolved["comment"] == saved[0]["comment"] and resolved["revision"] == 2
+    assert not ticket_work.queue(staff, "active", "needs_fix", tid, 0, 10)
+    assert tickets.get_ticket(tid, staff.accounts) == before
+
+
 def test_mysql_transfer_has_one_winner_and_independent_cursors(mysql):
     from backend.app.repositories import ticket_work, tickets
     from backend.staff_access import StaffPrincipal

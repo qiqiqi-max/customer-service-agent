@@ -1,0 +1,69 @@
+.reply-review {
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.reply-toggle, .reply-controls, .reply-evidence h4, .reply-tool, .reply-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.reply-toggle {
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  padding: 12px 16px;
+  min-height: 46px;
+  border: none;
+  width: 100%;
+}
+.reply-toggle:hover { background: var(--surface-2); }
+.reply-toggle svg:first-child { color: var(--primary); }
+.reply-toggle svg:last-child { margin-left: auto; color: var(--muted); }
+.reply-toggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.reply-toggle:focus-visible { outline-offset: -3px; }
+.review-count { color: var(--warning); background: var(--warning-soft); padding: 2px 7px; border-radius: 12px; font-size: 12px; }
+.reply-body, .reply-item, .reply-review form, .reply-evidence, .reply-feedback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.reply-body { padding: 0 16px 16px; }
+.reply-review :is(h4, p) { margin: 0; font-size: 14px; }
+.reply-review p { line-height: 1.6; white-space: pre-wrap; max-height: 13em; overflow-y: auto; }
+.reply-review small { color: var(--muted); font-size: 12px; }
+.reply-controls { gap: 6px; justify-content: flex-end; }
+.reply-controls label { margin-right: auto; cursor: pointer; min-height: 32px; }
+.reply-controls input { accent-color: var(--primary); width: 16px; height: 16px; }
+.reply-pair, .reply-feedback { border-radius: 12px; padding: 12px; background: var(--surface-2); }
+.reply-pair p:first-of-type { margin-bottom: 10px; }
+.reply-pair p { margin-top: 3px; }
+.reply-feedback { gap: 6px; background: var(--success-soft); }
+.reply-feedback[data-state="needs_fix"] { background: var(--warning-soft); }
+.reply-feedback[data-state="needs_fix"] strong { color: var(--warning); }
+.reply-evidence { gap: 8px; }
+.reply-evidence h4 svg, .reply-evidence summary b { color: var(--primary); }
+.reply-evidence details { padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); }
+.reply-evidence summary { cursor: pointer; font-weight: 550; }
+.reply-evidence summary b { font-size: 12px; }
+.reply-evidence details p { margin-top: 6px; }
+.reply-tool { justify-content: space-between; background: var(--surface-2); border-radius: 8px; padding: 8px 10px; }
+.reply-review :is(select, textarea) {
+  max-width: 100%;
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  border-radius: 9px;
+  padding: 9px;
+}
+@media (max-width: 760px) {
+  .reply-review :is(.btn, .icon-btn, select, .reply-controls label) { min-height: 44px; }
+  .reply-review .icon-btn { width: 44px; }
+  .reply-review :is(select, textarea) { font-size: 16px; }
+  .reply-body { padding-inline: 12px; }
+}

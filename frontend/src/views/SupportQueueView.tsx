@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import { ticketsApi } from "../api/tickets";
 import type { Assistance, QueueView, StaffTicket } from "../api/tickets";
 import { TicketActions } from "../components/TicketActions";
+import { ReplyReview } from "../components/ReplyReview";
 import { TicketAssistant } from "../components/TicketAssistant";
 import { OrderLinkForm } from "../components/OrderLinkForm";
 import { TicketReviewPanel } from "../components/TicketReviewPanel";
@@ -136,6 +137,7 @@ export function SupportQueueView() {
             {status === "active" && <option value="waiting">待认领</option>}
             <option value="unread">有未读</option>
             <option value="urgent">已加急</option>
+            <option value="needs_fix">AI 待纠正</option>
           </select>
         </div>
         {feed.error && <p className="ticket-error ticket-inset" role="alert">{feed.error}</p>}
@@ -161,6 +163,14 @@ export function SupportQueueView() {
             <TicketActions key={ticket.id} ticket={ticket} owned={ownsTicket} busy={busy} note={note}
               setNote={value => edit({ note: value })} mutate={mutate} />
             <TicketThread ticket={ticket} older={feed.older} />
+            <ReplyReview key={JSON.stringify([ticket.id, ticket.status, ticket.assignee_id])}
+              ticketId={ticket.id} busy={busy} onChanged={feed.refresh}
+              pending={feed.list?.tickets.find(row => row.id === ticket.id)?.review_pending ?? 0}
+              onAdopt={ownsTicket ? text => {
+                if (draft.trim() && draft !== text && !window.confirm("用修正建议替换已有的人工回复草稿？")) return;
+                edit({ reply: text });
+                composer.current?.focus();
+              } : undefined} />
             {error && <p className="ticket-error ticket-inset" role="alert">{error}</p>}
             {ownsTicket && !ticket.order_id && !ticket.refund && (
               <OrderLinkForm key={ticket.id} busy={busy}

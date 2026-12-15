@@ -143,6 +143,49 @@ test("customer and staff complete an actual persisted support ticket", async ({ 
 });
 
 
+test("staff verify an AI reply, correct it privately and resolve it without sending", async ({ page, request }) => {
+  test.skip(!process.env.TICKET_E2E_BASE_URL, "Requires the isolated ticket test server.");
+  const headers = { "X-Customer-Key": process.env.TICKET_E2E_CUSTOMER_KEY || "test-ticket-browser-customer" };
+  const subject = "请核实物流进度 " + Date.now();
+  const result = await request.post("/api/customer/tickets", { headers, data: { message: subject } });
+  const id = (await result.json()).id;
+  const path = "/api/customer/tickets/" + id;
+  const detail = async () => (await request.get(path, { headers })).json();
+  await expect.poll(async () => (await detail()).messages.at(-1)?.source).toBe("agent");
+  await request.post(path + "/handoff", { headers });
+  await signIn(page);
+  await page.getByRole("navigation").getByRole("button", { name: "客服待办" }).click();
+  const row = page.getByRole("button", { name: new RegExp(subject) });
+  await row.click();
+  await page.getByRole("button", { name: "认领并接管" }).click();
+  const draft = page.getByLabel("人工回复");
+  await draft.fill("原来的草稿");
+  const before = await detail();
+  const open = page.getByRole("button", { name: /AI 回复复核/ });
+  await open.click();
+  await expect(page.getByText("物流查询", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "需要纠正" }).click();
+  await page.getByLabel("问题类型").selectOption("business");
+  const correction = "请提供需要查询的订单号，我会为您核对物流。";
+  await page.getByLabel("修正建议").fill(correction);
+  await page.getByRole("button", { name: "保存纠正" }).click();
+  await expect(row).toContainText("待纠正");
+  await expect(draft).toHaveValue("原来的草稿");
+  await page.getByLabel("筛选工单").selectOption("needs_fix");
+  await row.click();
+  await open.click();
+  const adopt = page.getByRole("button", { name: "填入回复" });
+  page.once("dialog", dialog => dialog.dismiss());
+  await adopt.click();
+  await expect(draft).toHaveValue("原来的草稿");
+  page.once("dialog", dialog => dialog.accept());
+  await adopt.click();
+  await expect(draft).toHaveValue(correction);
+  await page.getByRole("button", { name: "标记已处理" }).click();
+  await expect(row).toHaveCount(0);
+  expect(await detail()).toEqual(before);
+});
+
 test("customer falls back to polling, pages history and reconnects", async ({ page, request }) => {
   test.skip(!process.env.TICKET_E2E_BASE_URL, "Requires the ticket test backend and MySQL.");
   const key = process.env.TICKET_E2E_CUSTOMER_KEY || "test-ticket-browser-customer";

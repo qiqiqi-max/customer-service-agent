@@ -10,7 +10,7 @@ from backend.app.repositories import tickets
 from backend.app.services.ticket_events import publish
 from backend.database import (
     account_id_matches, conversations, get_engine, init_db, managed_staff, messages,
-    support_tickets, ticket_notes, ticket_reads,
+    reply_feedback, support_tickets, ticket_notes, ticket_reads,
 )
 
 
@@ -27,9 +27,13 @@ def queue(staff, status, view, q, offset, limit):
     unseen = customer & (messages.c.id > func.coalesce(ticket_reads.c.message_id, 0))
     latest = select(func.max(messages.c.id)).where(customer).correlate(support_tickets)
     unread = select(func.count()).where(unseen).correlate(support_tickets, ticket_reads)
+    pending = select(func.count()).select_from(reply_feedback).where(
+        reply_feedback.c.conversation_id == ticket.conversation_id, reply_feedback.c.verdict == "needs_fix",
+    ).correlate(support_tickets).scalar_subquery()
     query = tickets._tickets(staff.accounts).outerjoin(
         ticket_reads, _cursor(ticket.conversation_id, staff.id)
-    ).add_columns(unread.scalar_subquery().label("unread_count"), latest.scalar_subquery().label("latest_customer_id"))
+    ).add_columns(unread.scalar_subquery().label("unread_count"), latest.scalar_subquery().label("latest_customer_id"),
+                  pending.label("review_pending"))
     if status == "active":
         query = query.where(ticket.status != "closed").order_by(
             case((ticket.priority == "urgent", 0), else_=1),
@@ -43,6 +47,8 @@ def queue(staff, status, view, q, offset, limit):
         query = query.where(ticket.status == "waiting")
     elif view == "urgent":
         query = query.where(ticket.priority == "urgent")
+    elif view == "needs_fix":
+        query = query.where(pending > 0)
     elif view == "unread":
         query = query.where(select(messages.c.id).where(unseen).correlate(support_tickets, ticket_reads).exists())
     if q.strip():

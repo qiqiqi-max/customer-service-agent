@@ -2,7 +2,7 @@ import type { CustomerRefund, RefundCase } from "./afterSales";
 import { request } from "./client";
 
 export type TicketStatus = "open" | "waiting" | "assigned" | "closed";
-export type QueueView = "all" | "mine" | "waiting" | "unread" | "urgent";
+export type QueueView = "all" | "mine" | "waiting" | "unread" | "urgent" | "needs_fix";
 export type TicketNote = {
   id: number;
   author_id: string;
@@ -19,6 +19,7 @@ export type TicketMessage = {
 };
 
 export type TicketPreview = {
+  review_pending?: number;
   priority?: "normal" | "urgent";
   waiting_since?: number | null;
   unread_count?: number;

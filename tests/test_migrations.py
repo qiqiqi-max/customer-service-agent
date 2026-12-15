@@ -57,11 +57,12 @@ class TestMigrations(unittest.TestCase):
                         command.upgrade(cfg, "head")
                         with engine.connect() as conn:
                             self.assertEqual(conn.scalar(text("SELECT version_num FROM alembic_version")),
-                                             "0014_ticket_workspace")
+                                             "0015_reply_feedback")
                             self.assertEqual(conn.scalar(text("SELECT title FROM conversations WHERE id='kept'")),
                                              "title")
                             self.assertTrue({"managed_staff", "ticket_reply_jobs", "ticket_events", "ticket_ratings",
-                                             "staff_passwords", "staff_sessions", "shared_model", "ticket_notes", "ticket_reads"}
+                                             "staff_passwords", "staff_sessions", "shared_model", "ticket_notes",
+                                             "ticket_reads", "reply_feedback"}
                                             <= set(inspect(conn).get_table_names()))
                             self.assertTrue({"refund_id", "priority", "waiting_since"} <= {
                                 c["name"] for c in inspect(conn).get_columns("support_tickets")

@@ -233,6 +233,21 @@ messages = Table(
     Column("created_at", BigInteger, nullable=False),
 )
 
+reply_feedback = Table(
+    "reply_feedback", metadata,
+    Column("message_id", Integer, ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True),
+    Column("conversation_id", String(100), ForeignKey("support_tickets.conversation_id", ondelete="CASCADE"),
+           nullable=False),
+    Column("verdict", String(16), nullable=False),
+    Column("reason", String(16)),
+    Column("comment", Text, nullable=False),
+    Column("author_id", String(100), nullable=False),
+    Column("updated_at", BigInteger, nullable=False),
+    Column("revision", Integer, nullable=False),
+    Index("ix_reply_feedback_ticket_verdict", "conversation_id", "verdict"),
+)
+
+
 agent_runs = Table(
     "agent_runs", metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),

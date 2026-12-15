@@ -57,10 +57,11 @@ export function TicketList({ tickets, selectedId, onSelect, page, onPage, staff,
 
 function QueueFlags({ ticket, now, draft }: { ticket: TicketPreview; now: number; draft?: boolean }) {
   const minutes = ticket.waiting_since ? Math.max(0, Math.floor((now / 1000 - ticket.waiting_since) / 60)) : null;
-  if (minutes === null && !ticket.unread_count && !draft && ticket.priority !== "urgent") return null;
+  if (minutes === null && !ticket.unread_count && !draft && !ticket.review_pending && ticket.priority !== "urgent") return null;
   return (
     <span className="queue-flags">
       {ticket.priority === "urgent" && <b className="urgent">加急</b>}
+      {!!ticket.review_pending && <b className="review-count">{ticket.review_pending} 条待纠正</b>}
       {minutes !== null && <b className={minutes >= 15 ? "overdue" : ""}>
         已等 {minutes} 分钟{minutes >= 15 && " · 超时"}
       </b>}

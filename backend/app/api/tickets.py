@@ -5,12 +5,12 @@ from typing import Literal
 
 from arkitect.utils.context import get_headers, set_headers
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.datastructures import Headers
 
 from backend.app.agents import memory
 from backend.app.repositories import tickets as ticket_store
-from backend.app.repositories import ticket_reviews, ticket_work
+from backend.app.repositories import reply_review, ticket_reviews, ticket_work
 from backend.app.services import ticket_assistant
 from backend.app.services.ticket_events import subscribe
 from backend.model_connection import use_model_connection
@@ -62,6 +62,22 @@ class RefundApplication(BaseModel):
 
 class QueueAction(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class ReplyFeedback(QueueAction):
+    verdict: Literal["useful", "needs_fix", "resolved"]
+    reason: Literal["knowledge", "business", "wording", "other"] | None = None
+    comment: str = Field(default="", max_length=500)
+    revision: int = Field(strict=True, ge=0, lt=2147483647)
+
+    @model_validator(mode="after")
+    def check_correction(self):
+        if self.verdict == "needs_fix":
+            if not self.reason or not self.comment:
+                raise ValueError("请选择问题类型并填写修正建议。")
+        elif self.reason or self.comment:
+            raise ValueError("仅在纠正时填写问题类型和修正建议。")
+        return self
 
 
 class InternalNote(QueueAction):
@@ -227,13 +243,27 @@ def ticket_router(authenticate_staff) -> APIRouter:
     async def support_queue(
         staff: StaffPrincipal = Depends(staff_only),
         status: Literal["active", "closed"] = "active",
-        view: Literal["all", "mine", "waiting", "unread", "urgent"] = "all",
+        view: Literal["all", "mine", "waiting", "unread", "urgent", "needs_fix"] = "all",
         q: str = Query("", max_length=100),
         offset: int = Query(0, ge=0),
         limit: int = Query(50, ge=1, le=100),
     ):
         rows = await _store(ticket_work.queue, staff, status, view, q, offset, limit)
         return {"staff_id": staff.id, "tickets": rows}
+
+    @router.get("/api/support/tickets/{ticket_id}/ai-review")
+    async def review_replies(ticket_id: str, staff: StaffPrincipal = Depends(staff_only),
+                             before_id: int | None = Query(None, ge=1, le=2147483647),
+                             limit: int = Query(10, ge=1, le=20), only_open: bool = False):
+        return await _store(reply_review.page, ticket_id, staff, before_id, limit, only_open)
+
+    @router.post("/api/support/tickets/{ticket_id}/ai-review/{message_id}")
+    async def save_feedback(ticket_id: str, message_id: int, payload: ReplyFeedback,
+                            staff: StaffPrincipal = Depends(staff_only)):
+        if not 1 <= message_id <= 2147483647:
+            raise HTTPException(422, "消息编号无效。")
+        return await _store(reply_review.save, ticket_id, staff, message_id, payload.verdict,
+                            payload.reason, payload.comment, payload.revision)
 
     @router.post("/api/support/tickets/{ticket_id}/read")
     async def mark_read(ticket_id: str, payload: ReadCursor, staff: StaffPrincipal = Depends(staff_only)):
@@ -410,7 +440,7 @@ def _require_local_refunds() -> None:
 
 def _customer_view(ticket: dict) -> dict:
     private = {"assignee_id", "closed_by", "assigned_at", "refund_supported", "refund_id",
-               "priority", "waiting_since", "notes", "unread_count", "latest_customer_id"}
+               "priority", "waiting_since", "notes", "unread_count", "latest_customer_id", "review_pending"}
     result = {key: value for key, value in ticket.items() if key not in private}
     if refund := result.get("refund"):
         fields = ("id", "order_id", "status", "updated_at", "reviewed_at")
