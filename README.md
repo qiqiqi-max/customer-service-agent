@@ -20,15 +20,27 @@
 
 ## 界面预览
 
-以下两张截图展示当前工作台，使用模拟数据。
+以下截图来自当前工作台，使用模拟数据。点击图片可查看原图。
+
+### 客服待办与智能客服助手
+
+左侧按优先级查看工单，中间核对客户对话，右侧查看交接摘要、处理建议和回复草稿。
+
+[![客服待办：工单列表、客户对话和智能客服助手](docs/images/ticket-assistant.png)](docs/images/ticket-assistant.png)
+
+### 从 AI 回复复核到评测样本
+
+| 核对原答、检索依据和修正建议 | 确认脱敏问题，填写必含与禁用片段 |
+| :--- | :--- |
+| [![AI 回复复核：核对退货运费规则并标记已处理](docs/images/reply-review.png)](docs/images/reply-review.png) | [![生成评测样本：填写运费承担方并确认下载](docs/images/evaluation-sample.png)](docs/images/evaluation-sample.png) |
 
 ### 桌面端 · 客户接待
 
-<img src="docs/images/workbench-desktop.png" alt="桌面接待工作台：左侧会话列表、中间客户消息、右侧工作面板" width="1000">
+[![客户接待：最近会话、多轮对话与工作面板](docs/images/customer-reception.png)](docs/images/customer-reception.png)
 
 ### 移动端 · 运营看板
 
-<img src="docs/images/workbench-mobile.png" alt="移动运营看板：工单指标、客户评分和每日会话趋势" width="320">
+<a href="docs/images/operations-mobile.png"><img src="docs/images/operations-mobile.png" alt="移动端运营看板：近七天的会话趋势、工单结单率和客户评分" width="320"></a>
 
 ## 项目能力
 
