@@ -521,6 +521,7 @@ The customer portal at `/customer` uses `X-Customer-Key` from `CUSTOMER_ACCESS_J
 | `GET /api/support/tickets?status=active` | Use `status=closed` for completed work. Filter with `view=all`, `mine`, `waiting`, `unread`, `urgent` or `needs_fix`. The optional `q` matches a literal substring of an order ID, account ID, ticket ID or title (100 characters maximum). Filters apply before pagination. |
 | `GET /api/support/tickets/{id}/ai-review` | Returns `items`, `has_more` and `can_review`. AI answers are ordered newest first. Use an exclusive `before_id`, `limit` (1–20, default 10) and `only_open=true` to restrict the result to outstanding corrections. |
 | `POST /api/support/tickets/{id}/ai-review/{message_id}` | Submit a private assessment of an AI answer. Requires the current assignee, the staff member who closed the ticket, or an authorized FAQ reviewer. |
+| `GET /api/support/tickets/{id}/runs` | Returns AI execution runs for this ticket, newest first. Use `limit` (1–20, default 10) and an optional exclusive `before_id` cursor. Staff-only; customer credentials return 401 and a ticket outside the account scope returns 404. |
 | `POST /api/support/tickets/{id}/read` | Send `{"message_id":12}` for a customer message in this ticket. Returns the employee's furthest read message ID. |
 | `POST /api/support/tickets/{id}/priority` | The assignee sets `{"priority":"urgent"}` or `{"priority":"normal"}`. |
 | `POST /api/support/tickets/{id}/notes` | The assignee saves private `content` (1–1000 characters). Staff detail and message pages include the latest 50 notes and transfer records, newest first. |
@@ -541,6 +542,37 @@ Staff queue rows include `priority`, `waiting_since` (Unix seconds or null), `un
 Staff queue rows also include `review_pending`, the number of open AI corrections on that ticket. Each review item pairs the preceding customer question with the original AI answer and its stored evidence. Evidence includes up to five redacted knowledge excerpts and up to twelve tool names and result states. Retrieved text does not establish that the model used it. Missing records produce `unknown`.
 
 Submit `{"verdict":"needs_fix","reason":"business","comment":"核对物流进度","revision":0}` to flag a reply. The allowed reasons are `knowledge`, `business`, `wording` and `other`. Corrections require a trimmed comment of 1–500 characters. For `useful` or `resolved`, send only the verdict and revision. Use revision 0 for the first assessment and the returned revision thereafter. A stale revision or invalid transition returns 409. Only an outstanding correction can be resolved. Resolution preserves the reason and comment. A resolved reply can be flagged again. The record stores the latest author and update time. Feedback never writes to customer messages, agent memory or FAQ candidates.
+
+`GET /api/support/tickets/{id}/runs` reads stored runs on demand and sets `Cache-Control: no-store`. Runs are ordered by descending `id`; `before_id` is exclusive, so the next page contains lower IDs. Each run exposes only whitelisted fields:
+
+```json
+{
+  "items": [
+    {
+      "id": 128,
+      "created_at": 1766000000,
+      "status": "ok",
+      "duration_ms": 3210,
+      "first_token_ms": 480,
+      "input_tokens": 1200,
+      "output_tokens": 180,
+      "cost_cny": 0.0042,
+      "question_id": 912,
+      "attempt": 1,
+      "stages": [
+        {"name": "memory", "duration_ms": 12, "used": true},
+        {"name": "retrieval", "duration_ms": 180, "hits": 3},
+        {"name": "model", "duration_ms": 2800, "ok": true}
+      ]
+    }
+  ],
+  "has_more": true
+}
+```
+
+`status` is one of `ok`, `empty`, `error`, `interrupted` or `unknown`. `stages[].name` is one of `memory`, `retrieval`, `model`, `order_check`, `pack_track`, `package_track`, `order_refund`, `tool` or `mock`. The optional `ok`, `hits` and `used` fields are stage-specific. `hits` reports matched knowledge entries and `used` reports recorded memory use; neither proves the model relied on the content. All durations are milliseconds; `created_at` is Unix seconds.
+
+A run recorded as `ok` does not guarantee that a reply was stored or sent. Non-streaming calls return `null` for `first_token_ms`. Missing usage or pricing returns `null`, not zero. Stage durations may overlap and need not sum to `duration_ms`. A historical run without a linked question or attempt keeps `question_id` and `attempt` null; the API does not infer them from time. Failed executions may leave no record. Responses omit model names, prompt or reply text, tool arguments and tool outputs; they are not a reasoning trace.
 
 Order linking returns the refreshed ticket. An identical link is idempotent on an active ticket. Replacing an order or linking after closure returns 409. A new link invalidates the outstanding AI job lease, if any. Ticket reads remain separate from ordinary chat history.
 

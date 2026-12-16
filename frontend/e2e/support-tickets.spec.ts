@@ -110,6 +110,21 @@ test("customer and staff complete an actual persisted support ticket", async ({ 
     await assistant.getByRole("button", { name: "采用草稿" }).click();
     await expect(desk.getByLabel("人工回复")).toBeFocused();
     await expect(desk.getByLabel("人工回复")).not.toHaveValue("");
+    // The customer side must never expose the staff-only AI execution trace.
+    await expect(page.getByRole("region", { name: "AI 执行轨迹" })).toHaveCount(0);
+    await expect(page.getByText("AI 执行轨迹")).toHaveCount(0);
+    const trace = desk.getByRole("region", { name: "AI 执行轨迹" });
+    await desk.getByRole("button", { name: "AI 执行轨迹" }).click();
+    await expect(trace).toBeVisible();
+    const run = trace.locator(".run-row summary").first();
+    await run.click();
+    await expect(trace.getByText("模拟回复").first()).toBeVisible();
+    const inspect = trace.getByRole("button", { name: "查看提问" }).first();
+    await expect(inspect).toBeVisible();
+    await inspect.click();
+    await expect(desk.getByRole("log").locator(":focus")).toContainText(subject);
+    await run.click();
+    await expect(trace.getByText("模拟回复").first()).toBeHidden();
     await desk.getByLabel("人工回复").fill("人工客服已为你核对订单。");
     await desk.getByRole("button", { name: "发送回复" }).click();
     await expect(page.getByRole("log").getByText("人工客服已为你核对订单。")).toBeVisible();

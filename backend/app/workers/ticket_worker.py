@@ -8,6 +8,7 @@ from urllib.error import URLError
 from volcenginesdkarkruntime._exceptions import ArkAPIConnectionError
 
 from backend.app.repositories import reply_jobs
+from backend.app.services.traces import ticket_run
 from backend.observability import log_event
 
 CONCURRENCY = 4
@@ -38,7 +39,8 @@ async def execute(item, agent):
         return
     account, history, order_id = context
     try:
-        result = await asyncio.wait_for(agent(account, item.ticket_id, history, order_id), MODEL_TIMEOUT)
+        with ticket_run(item.ticket_id, item.message_id, item.attempts):
+            result = await asyncio.wait_for(agent(account, item.ticket_id, history, order_id), MODEL_TIMEOUT)
     except Exception as exc:
         await asyncio.to_thread(reply_jobs.finish, item, error=type(exc).__name__, retryable=retryable(exc))
     else:

@@ -6,6 +6,7 @@ import type { Assistance, QueueView, StaffTicket } from "../api/tickets";
 import { TicketActions } from "../components/TicketActions";
 import { ReplyReview } from "../components/ReplyReview";
 import { TicketAssistant } from "../components/TicketAssistant";
+import { TicketRuns } from "../components/TicketRuns";
 import { OrderLinkForm } from "../components/OrderLinkForm";
 import { TicketReviewPanel } from "../components/TicketReviewPanel";
 import { RefundAudit, RefundProgress } from "../components/RefundProgress";
@@ -27,11 +28,26 @@ export function SupportQueueView() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [highlightId, setHighlightId] = useState<number | null>(null);
   const feed = useTicketFeed(null, status, selectedId, page, busy, view, q);
   const ticket = feed.ticket;
   const draftKey = (id: string) => JSON.stringify([feed.list?.staff_id, id]);
   const key = draftKey(selectedId ?? "");
   const { reply: draft = "", refund: refundReason = "", note = "" } = drafts[key] ?? {};
+
+  useEffect(() => {
+    if (highlightId === null) return;
+    const timer = window.setTimeout(() => setHighlightId(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [highlightId]);
+
+  function jumpToQuestion(id: number) {
+    const target = document.getElementById(`ticket-message-${id}`);
+    if (!target) return;
+    setHighlightId(id);
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    target.focus({ preventScroll: true });
+  }
 
   function edit(change: Draft) {
     setDrafts(old => ({ ...old, [key]: { ...old[key], ...change } }));
@@ -53,10 +69,13 @@ export function SupportQueueView() {
     ticket?.messages.at(-1)?.id, ticket?.order_id, ticket?.refund?.status]);
   const canRequestRefund = ownsTicket && !!ticket.order_id && !ticket.refund
     && ticket.refund_supported === true;
+  const questionIds = ticket?.messages.filter(message => message.source === "customer")
+    .map(message => message.id) ?? [];
 
   function select(id: string | null) {
     setSelectedId(id);
     setError("");
+    setHighlightId(null);
   }
 
   function filter(next: "active" | "closed") {
@@ -162,7 +181,7 @@ export function SupportQueueView() {
             </dl>
             <TicketActions key={ticket.id} ticket={ticket} owned={ownsTicket} busy={busy} note={note}
               setNote={value => edit({ note: value })} mutate={mutate} />
-            <TicketThread ticket={ticket} older={feed.older} />
+            <TicketThread ticket={ticket} older={feed.older} highlightId={highlightId} />
             <ReplyReview key={JSON.stringify([ticket.id, ticket.status, ticket.assignee_id])}
               ticketId={ticket.id} busy={busy} onChanged={feed.refresh}
               pending={feed.list?.tickets.find(row => row.id === ticket.id)?.review_pending ?? 0}
@@ -171,6 +190,8 @@ export function SupportQueueView() {
                 edit({ reply: text });
                 composer.current?.focus();
               } : undefined} />
+            <TicketRuns key={ticket.id} ticketId={ticket.id} questionIds={questionIds}
+              onJumpQuestion={jumpToQuestion} />
             {error && <p className="ticket-error ticket-inset" role="alert">{error}</p>}
             {ownsTicket && !ticket.order_id && !ticket.refund && (
               <OrderLinkForm key={ticket.id} busy={busy}

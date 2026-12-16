@@ -73,7 +73,11 @@ function QueueFlags({ ticket, now, draft }: { ticket: TicketPreview; now: number
 
 const senders = { customer: "客户", agent: "智能客服", staff: "人工客服" };
 
-export function TicketThread({ ticket, older }: { ticket: TicketWindow; older: () => void }) {
+export function TicketThread({ ticket, older, highlightId }: {
+  ticket: TicketWindow;
+  older: () => void;
+  highlightId?: number | null;
+}) {
   const log = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ id: string; first: number; height: number } | null>(null);
   const first = ticket.messages[0]?.id;
@@ -91,8 +95,8 @@ export function TicketThread({ ticket, older }: { ticket: TicketWindow; older: (
     <div className="ticket-thread" role="log" aria-label="对话消息" ref={log}>
       {ticket.has_more && <button className="btn sm" type="button" onClick={older}>加载更早消息</button>}
       {ticket.messages.map(message => (
-        <article className={`ticket-message is-${message.source}`} key={message.id}
-          id={`ticket-message-${message.id}`} tabIndex={-1}>
+        <article className={`ticket-message is-${message.source}${highlightId === message.id ? " is-target" : ""}`}
+          key={message.id} id={`ticket-message-${message.id}`} tabIndex={-1}>
           <div className="ticket-message-meta">
             <strong>{senders[message.source]}</strong>
             {message.author_id && <span>{message.author_id}</span>}

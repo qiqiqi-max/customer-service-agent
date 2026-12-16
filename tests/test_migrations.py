@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, inspect, text
 ROOT = Path(__file__).resolve().parents[1]
 ACTOR_COLUMNS = {"approved_by", "rejected_by", "executed_by"}
 FAQ_REVIEW_COLUMNS = {"reviewed_by", "reviewed_at"}
+TICKET_RUN_COLUMNS = {"question_id", "attempt"}
 
 
 class TestMigrations(unittest.TestCase):
@@ -23,6 +24,7 @@ class TestMigrations(unittest.TestCase):
                 command.upgrade(alembic_config, "head")
                 head_columns = self._columns(db_path, "refund_requests")
                 self.assertTrue(FAQ_REVIEW_COLUMNS <= self._columns(db_path, "faq_candidates"))
+                self.assertTrue(TICKET_RUN_COLUMNS <= self._columns(db_path, "agent_runs"))
                 self.assertIn("support_tickets", self._tables(db_path))
                 self.assertIn("managed_staff", self._tables(db_path))
                 command.downgrade(alembic_config, "0006_faq_reviews")
@@ -57,7 +59,7 @@ class TestMigrations(unittest.TestCase):
                         command.upgrade(cfg, "head")
                         with engine.connect() as conn:
                             self.assertEqual(conn.scalar(text("SELECT version_num FROM alembic_version")),
-                                             "0015_reply_feedback")
+                                             "0016_ticket_runs")
                             self.assertEqual(conn.scalar(text("SELECT title FROM conversations WHERE id='kept'")),
                                              "title")
                             self.assertTrue({"managed_staff", "ticket_reply_jobs", "ticket_events", "ticket_ratings",
@@ -66,6 +68,9 @@ class TestMigrations(unittest.TestCase):
                                             <= set(inspect(conn).get_table_names()))
                             self.assertTrue({"refund_id", "priority", "waiting_since"} <= {
                                 c["name"] for c in inspect(conn).get_columns("support_tickets")
+                            })
+                            self.assertTrue(TICKET_RUN_COLUMNS <= {
+                                c["name"] for c in inspect(conn).get_columns("agent_runs")
                             })
                     finally:
                         engine.dispose()
@@ -105,6 +110,40 @@ class TestMigrations(unittest.TestCase):
                         self.assertEqual(dict(clocks), {"answered": None, "unanswered": 1})
                         self.assertEqual(conn.scalar(text("SELECT count(*) FROM messages")), 3)
                         self.assertEqual(conn.scalar(text("SELECT count(*) FROM ticket_reply_jobs")), 0)
+                finally:
+                    engine.dispose()
+
+    def test_ticket_run_columns_are_added_without_touching_existing_rows(self):
+        cfg = AlembicConfig()
+        cfg.set_main_option("script_location", str(ROOT / "backend" / "alembic"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "ticket_runs.sqlite3")
+            with patch("backend.config.database_url", ""), patch("backend.config.conversation_db_path", path):
+                command.upgrade(cfg, "head")
+                engine = create_engine(f"sqlite:///{Path(path).as_posix()}")
+                try:
+                    with engine.begin() as conn:
+                        conn.execute(text("INSERT INTO conversations VALUES ('kept-run','a','title',1,1)"))
+                        conn.execute(text(
+                            "INSERT INTO agent_runs "
+                            "(conversation_id,created_at,provider,status,duration_ms,stages) "
+                            "VALUES ('kept-run',1,'mock','ok',5,'[]')"
+                        ))
+                finally:
+                    engine.dispose()
+
+                command.downgrade(cfg, "0015_reply_feedback")
+                self.assertFalse(TICKET_RUN_COLUMNS & self._columns(path, "agent_runs"))
+
+                command.upgrade(cfg, "head")
+                self.assertTrue(TICKET_RUN_COLUMNS <= self._columns(path, "agent_runs"))
+                engine = create_engine(f"sqlite:///{Path(path).as_posix()}")
+                try:
+                    with engine.connect() as conn:
+                        row = conn.execute(text(
+                            "SELECT question_id,attempt FROM agent_runs WHERE conversation_id='kept-run'"
+                        )).one()
+                        self.assertEqual(tuple(row), (None, None))
                 finally:
                     engine.dispose()
 

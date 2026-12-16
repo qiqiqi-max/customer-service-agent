@@ -1,0 +1,82 @@
+.ticket-runs {
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.runs-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 12px 16px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+}
+
+.runs-toggle:hover { background: var(--surface-2); }
+.runs-toggle svg:first-child { color: var(--primary); }
+.runs-toggle svg:last-child { margin-left: auto; color: var(--muted); }
+.runs-toggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.runs-toggle:focus-visible { outline-offset: -3px; }
+
+.runs-count {
+  padding: 2px 7px;
+  border-radius: 12px;
+  background: var(--surface-3);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.runs-body {
+  display: grid;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+.runs-controls, .runs-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.runs-controls small { margin-right: auto; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.runs-error { justify-content: space-between; }
+.runs-list { display: grid; gap: 8px; }
+
+.ticket-runs .run-row {
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.ticket-runs .run-row[open] { background: var(--surface-2); }
+.ticket-runs .run-row ol { padding: 0 0 12px; }
+
+.runs-kind {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.runs-run-body { display: grid; gap: 10px; padding-bottom: 12px; }
+.runs-run-body .run-meta { border-top: 1px solid var(--line); padding-top: 10px; }
+.runs-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.runs-lost { color: var(--muted); font-size: 12px; }
+.runs-more { justify-self: center; }
+
+@media (max-width: 760px) {
+  .ticket-runs :is(.btn, .icon-btn) { min-height: 44px; }
+  .ticket-runs .icon-btn { width: 44px; }
+  .runs-body { padding-inline: 12px; }
+  .ticket-runs .run-row { padding-inline: 10px; }
+}

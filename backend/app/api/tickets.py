@@ -289,6 +289,14 @@ def ticket_router(authenticate_staff) -> APIRouter:
                      payload.staff_id, payload.reason)
         return await _ticket_snapshot(ticket_id, staff.accounts)
 
+    @router.get("/api/support/tickets/{ticket_id}/runs")
+    async def ticket_runs(
+        ticket_id: str, staff: StaffPrincipal = Depends(staff_only),
+        before_id: int | None = Query(None, ge=1, le=2147483647),
+        limit: int = Query(10, ge=1, le=20),
+    ):
+        return await _store(ticket_store.ticket_runs, ticket_id, staff.accounts, before_id, limit)
+
     @router.get("/api/support/tickets/{ticket_id}")
     async def support_detail(ticket_id: str, staff: StaffPrincipal = Depends(staff_only)):
         return await _ticket_snapshot(ticket_id, staff.accounts)

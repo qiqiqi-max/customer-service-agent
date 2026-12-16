@@ -48,6 +48,32 @@ const ticketPath = (base: string, id: string) => `${base}/${encodeURIComponent(i
 
 export type TicketWindow = (CustomerTicket | StaffTicket) & { has_more: boolean };
 
+export type TicketRunStageName =
+  | "memory" | "retrieval" | "model" | "order_check" | "pack_track"
+  | "package_track" | "order_refund" | "tool" | "mock";
+export type TicketRunStatus = "ok" | "empty" | "error" | "interrupted" | "unknown";
+export type TicketRunStage = {
+  name: TicketRunStageName;
+  duration_ms: number;
+  ok?: boolean;
+  hits?: number;
+  used?: boolean;
+};
+export type TicketRun = {
+  id: number;
+  created_at: number;
+  status: TicketRunStatus;
+  duration_ms: number;
+  first_token_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_cny: number | null;
+  question_id: number | null;
+  attempt: number | null;
+  stages: TicketRunStage[];
+};
+export type TicketRunsPage = { items: TicketRun[]; has_more: boolean };
+
 export type AssistTone = "standard" | "brief" | "warm";
 export type Assistance = {
   message_id: number;
@@ -88,6 +114,11 @@ export const ticketsApi = {
     }),
   assist: (id: string, body: { message_id: number; tone: AssistTone; draft?: string }, signal: AbortSignal) =>
     request<Assistance>(`${ticketPath(staffPath, id)}/assist`, { method: "POST", body, signal }),
+  runs: (id: string, cursor: { limit?: number; before_id?: number } = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ limit: String(cursor.limit ?? 10) });
+    if (cursor.before_id !== undefined) params.set("before_id", String(cursor.before_id));
+    return request<TicketRunsPage>(`${ticketPath(staffPath, id)}/runs?${params}`, { signal, cache: "no-store" });
+  },
   window: (key: string | null, id: string, cursor: { after_id?: number; before_id?: number }, signal: AbortSignal) => {
     const params = new URLSearchParams({ limit: "30" });
     for (const [name, value] of Object.entries(cursor)) params.set(name, String(value));

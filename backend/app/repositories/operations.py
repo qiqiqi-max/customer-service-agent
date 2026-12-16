@@ -1,12 +1,12 @@
 """Account-scoped operational aggregates. Dates use Shanghai calendar days."""
 
-import json
 import math
 import time
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import Integer, case, cast, func, select
 
+from backend.app.services.traces import parse_stages
 from backend.database import (account_id_matches, agent_runs as runs, conversations as chats,
                       get_engine, init_db, support_tickets as tickets, ticket_ratings as ratings, ticket_reply_jobs as jobs)
 
@@ -90,5 +90,5 @@ def overview(account_id, days):
             "trend": [{"date": (first + timedelta(days=i)).date().isoformat(), "count": trend.get(i, 0)}
                       for i in range(days)],
             "reply_queue": ops_health,
-            "recent": [{**row, "stages": json.loads(row["stages"])} for row in recent],
+            "recent": [{**row, "stages": parse_stages(row["stages"])} for row in recent],
         }

@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { request } from "../api/client";
+import type { TicketRunStage } from "../api/tickets";
+import { TraceStages } from "../components/TraceStages";
+import { money, ms, runStatusLabels, runStatusTone, tokens } from "../lib/runTrace";
 
-type Stage = { name: string; duration_ms: number; hits?: number; ok?: boolean; used?: boolean };
 type Run = {
   id: number; conversation_id: string; created_at: number; provider: string; model: string;
-  duration_ms: number; first_token_ms: number | null; status: string; stages: Stage[];
+  duration_ms: number; first_token_ms: number | null; status: string; stages: TicketRunStage[];
   input_tokens: number | null; output_tokens: number | null; cost_cny: number | null;
 };
 type Report = {
@@ -18,34 +20,22 @@ type Report = {
   recent: Run[];
 };
 
-const labels: Record<string, string> = {
-  mock: "模拟回复", retrieval: "知识检索", memory: "会话记忆", model: "模型调用",
-  order_check: "订单查询", pack_track: "物流查询", order_refund: "退款申请", tool: "业务工具"
-};
-const states: Record<string, string> = { ok: "成功", error: "失败", interrupted: "中断", empty: "空回复" };
 const percent = (a: number, b: number) => b ? (a * 100 / b).toFixed(1) + "%" : "—";
-const money = (v: number | null) => v == null ? "未计价" : "¥" + Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 8 });
-const ms = (v: number | null) => v == null ? "—" : v + " ms";
 
 function Trace({ run }: { run: Run }) {
   return <details className="run-row">
     <summary>
-      <span className={run.status === "ok" ? "run-ok" : "run-fail"}>{states[run.status] ?? run.status}</span>
+      <span className={runStatusTone(run.status)}>{runStatusLabels[run.status] ?? "结果未知"}</span>
       <span>{run.model || run.provider}</span><b>{ms(run.duration_ms)}</b>
       <time>{new Date(run.created_at * 1000).toLocaleString("zh-CN")}</time>
     </summary>
     <div className="run-meta">
       <span>会话 {run.conversation_id}</span>
       <span>首字 {ms(run.first_token_ms)}</span>
-      <span>输入 {run.input_tokens ?? "—"} · 输出 {run.output_tokens ?? "—"} Token</span>
+      <span>输入 {tokens(run.input_tokens)} · 输出 {tokens(run.output_tokens)} Token</span>
       <span>{money(run.cost_cny)}</span>
     </div>
-    <ol>{run.stages.map((stage, index) => <li key={index}>
-      <span>{labels[stage.name] ?? stage.name}{stage.ok === false ? " · 异常" : ""}
-        {stage.hits !== undefined && ` · ${stage.hits} 条`}{stage.used ? " · 已使用" : ""}</span>
-      <i aria-hidden="true"><b style={{ width: Math.min(100, stage.duration_ms / Math.max(1, run.duration_ms) * 100) + "%" }} /></i>
-      <span>{ms(stage.duration_ms)}</span>
-    </li>)}</ol>
+    <TraceStages stages={run.stages} total={run.duration_ms} />
   </details>;
 }
 

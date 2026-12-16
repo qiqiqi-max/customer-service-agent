@@ -19,6 +19,8 @@
 .run-row summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .run-ok, .run-fail { color: var(--success); background: var(--success-soft); padding: 2px 8px; border-radius: 6px; }
 .run-fail { color: var(--danger); background: var(--danger-soft); }
+.run-warn { color: var(--warning); background: var(--warning-soft); padding: 2px 8px; border-radius: 6px; }
+.run-idle { color: var(--muted); background: var(--surface-3); padding: 2px 8px; border-radius: 6px; }
 .run-meta { overflow-wrap: anywhere; gap: 6px 14px; }
 .run-row ol { display: grid; gap: 8px; padding: 12px 0; margin: 0; }
 .run-row li { display: grid; grid-template-columns: 136px 1fr auto; align-items: center; gap: 10px; }

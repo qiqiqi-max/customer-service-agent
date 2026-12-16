@@ -262,6 +262,8 @@ agent_runs = Table(
     Column("output_tokens", Integer),
     Column("cost_cny", Numeric(16, 8)),
     Column("stages", Text, nullable=False),
+    Column("question_id", Integer),
+    Column("attempt", Integer),
     Index("ix_runs_conversation_time", "conversation_id", "created_at"),
 )
 

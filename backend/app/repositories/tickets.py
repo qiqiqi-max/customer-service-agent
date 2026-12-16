@@ -1,16 +1,19 @@
 """Persist support ticket transitions and messages in the same transactions."""
 
 import json
+import math
 import time
+from decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy import case, false, insert, or_, select, update
 
 from backend.conversation_store import append_message
 from backend.database import (
-    account_id_matches, conversations, get_engine, init_db, managed_staff, messages,
+    account_id_matches, agent_runs, conversations, get_engine, init_db, managed_staff, messages,
     support_tickets, ticket_notes, ticket_ratings,
 )
+from backend.app.services.traces import STATUSES, parse_stages
 from backend.app.services.ticket_events import publish
 from backend.app.repositories.reply_jobs import cancel, enqueue, write_transaction
 from backend.app.repositories.reply_jobs import refresh_order_context
@@ -71,6 +74,59 @@ def message_page(ticket_id, accounts, before_id, after_id, limit, include_notes=
     if after_id is None:
         page.reverse()
     return {**ticket, "messages": page, "has_more": len(rows) > limit}
+
+
+RUN_MAX_DURATION_MS = 86_400_000
+RUN_MAX_TOKENS = 1_000_000_000
+RUN_MAX_COST_CNY = 1_000_000
+RUN_MAX_CURSOR = 2_147_483_647
+
+
+def _run_int(value, *, minimum=0, maximum=RUN_MAX_CURSOR):
+    return value if type(value) is int and minimum <= value <= maximum else None
+
+
+def _run_cost(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        return None
+    try:
+        value = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return value if math.isfinite(value) and 0 <= value <= RUN_MAX_COST_CNY else None
+
+
+def _run_view(row):
+    """Whitelist metrics only: no prompts, model names, errors, arguments or outputs."""
+    status = row["status"] if row["status"] in STATUSES else "unknown"
+    return {
+        "id": _run_int(row["id"], minimum=1) or 0,
+        "created_at": _run_int(row["created_at"], maximum=4_102_444_800) or 0,
+        "status": status,
+        "duration_ms": _run_int(row["duration_ms"], maximum=RUN_MAX_DURATION_MS) or 0,
+        "first_token_ms": _run_int(row["first_token_ms"], maximum=RUN_MAX_DURATION_MS),
+        "input_tokens": _run_int(row["input_tokens"], maximum=RUN_MAX_TOKENS),
+        "output_tokens": _run_int(row["output_tokens"], maximum=RUN_MAX_TOKENS),
+        "cost_cny": _run_cost(row["cost_cny"]),
+        "question_id": _run_int(row["question_id"], minimum=1),
+        "attempt": _run_int(row["attempt"], minimum=1),
+        "stages": parse_stages(row["stages"]),
+    }
+
+
+def ticket_runs(ticket_id, accounts, before_id, limit):
+    init_db()
+    query = select(
+        agent_runs.c.id, agent_runs.c.created_at, agent_runs.c.status, agent_runs.c.duration_ms,
+        agent_runs.c.first_token_ms, agent_runs.c.input_tokens, agent_runs.c.output_tokens,
+        agent_runs.c.cost_cny, agent_runs.c.question_id, agent_runs.c.attempt, agent_runs.c.stages,
+    ).where(agent_runs.c.conversation_id == ticket_id)
+    if before_id is not None:
+        query = query.where(agent_runs.c.id < before_id)
+    with get_engine().connect() as conn:
+        _get_ticket(conn, ticket_id, accounts)
+        rows = conn.execute(query.order_by(agent_runs.c.id.desc()).limit(limit + 1)).mappings().all()
+    return {"items": [_run_view(row) for row in rows[:limit]], "has_more": len(rows) > limit}
 
 
 def create_ticket(account_id: str, content: str, order_id: str | None) -> tuple[str, int]:

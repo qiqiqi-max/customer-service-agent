@@ -177,6 +177,11 @@
   border-color: var(--primary-border);
 }
 
+.ticket-message.is-target {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .ticket-message p {
   margin: 4px 0 0;
   white-space: pre-wrap;
