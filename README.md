@@ -1,13 +1,49 @@
-# Customer Service Agent
+# Customer Service Agent · 电商智能客服工作台
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?style=flat-square&logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React%20%2B%20Vite-Workbench-3b82f6?style=flat-square&logo=react&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL-Persistence-4479A1?style=flat-square&logo=mysql&logoColor=white)
 
-面向电商的智能客服工作台，支持知识库问答、订单与物流查询、人工工单、退款审批、会话质检和 FAQ 审核。
+客户在同一段对话里咨询商品、查订单和物流，也可以随时转人工。客服接手后能看到 AI 查过哪些资料、调用过哪些工具，并在原工单里跟进售后。退款须经人工审批后才能执行。
 
-默认分支 `main` 提供客户门户和员工工作台，支持员工权限管理、商品／订单／物流数据导入，以及工单认领、回复与结单。退款由人工审批后执行，客户可在原会话查看进度。项目使用 FastAPI、React 与 MySQL，提供 [Docker Compose 部署手册](docs/production_delivery.md)。
+[界面预览](#界面预览) · [本地启动](#本地启动) · [离线评测](#离线评测) · [API 文档](docs/API.md) · [部署指南](docs/production_delivery.md)
+
+## 从一条错误回复到回归测试
+
+假设店铺规定质量问题退货由商家承担运费，AI 却告诉客户「运费由顾客承担」。
+
+1. **核对依据**：客服在[执行轨迹](#ai-执行轨迹)中查看检索命中和工具状态，在[回复复核](#ai-回复复核)中对照原答和检索到的资料。
+2. **人工纠正**：客服记录修正建议，负责人编辑后手动发送给客户。内部建议不会自动发出。
+3. **生成样本**：标记已处理后，有 FAQ 审核权限的员工核对脱敏内容，设置必含「商家承担」、禁用「顾客承担」，下载 JSON。
+4. **离线回放**：用同一组样本检查修改前后的答案，定位缺少必含短语或出现禁用短语的回复。离线回放不调用模型，也不会训练模型。
+
+## 界面预览
+
+以下两张截图展示当前工作台，使用模拟数据。
+
+### 桌面端 · 客户接待
+
+<img src="docs/images/workbench-desktop.png" alt="桌面接待工作台：左侧会话列表、中间客户消息、右侧工作面板" width="1000">
+
+### 移动端 · 运营看板
+
+<img src="docs/images/workbench-mobile.png" alt="移动运营看板：工单指标、客户评分和每日会话趋势" width="320">
+
+## 项目能力
+
+- 接待工作台：提供客服对话、商品范围选择和接待上下文展示。`/api/v3/bots/chat/completions` 支持 `stream: true` 流式输出，DeepSeek / 智谱 / 火山引擎都会边生成边推送。
+- 知识问答：本地 FAQ 结合 BM25、领域概念与倒数排名融合（RRF），支持多轮商品追问，也可接入 Dify Dataset。
+- 业务工具：封装订单查询、物流查询和退款申请等售后能力。
+- 人工协作：支持实时工单、认领与转交、内部备注和 AI 辅助草稿，客服确认后发送。
+- 退款审批：退款申请先进入 `pending_approval`，经人工批准后才允许执行，避免 Agent 直接改动订单状态。
+- 会话持久化：保存会话、消息、工具调用记录，便于追踪一次回复的来源。
+- 质检复盘：按会话读取完整的多轮客户与客服消息，结合规则配置检查漏答、风险话术和工具使用情况，并保存质检结果。
+- FAQ 沉淀：将问答脱敏后提交候选，在「质检复盘」审核发布后才进入检索。
+- 多模型适配：兼容 DeepSeek、智谱、火山引擎和 OpenAI Compatible API。
+- MySQL 数据层：商品、订单、物流、FAQ、会话和质检数据统一落库，方便用 Navicat 查看。
+
+[本地复现指南](docs/README_LOCAL_REPRO.md) · [API 文档](docs/API.md)
 
 ## 工单回复可靠性（V1.1）
 
@@ -25,15 +61,23 @@
 
 反向代理需关闭事件流缓冲，读取超时应大于 35 秒。服务端每 15 秒发送心跳。迁移 0009 新增 ticket_events，记录随工单级联删除。从当前版本退回旧版会删除部分数据，请先查看[分版本回滚说明](docs/ticket-reply-operations.md)。
 
-## Agent 评测、记忆与运营看板
+## 离线评测
+
+在版本 `8c04c25` 的 237 条固定检索用例上，比较纯 BM25 与项目现有的混合排序。两者使用相同的文档和上下文解析逻辑。
+
+| 指标 | 纯 BM25 | 混合排序 |
+| --- | --- | --- |
+| 首位命中（218 条有答案） | 202/218（92.66%） | 218/218（100%） |
+| Recall@5 | 98.17% | 100% |
+| MRR@5 | 0.9541 | 1.0000 |
+| 无答案时正确留空（19 条） | 10/19（52.63%） | 19/19（100%） |
+
+这里衡量的是固定题集上的检索排序，不是线上客服回答准确率。
 
 - 在项目根目录运行 `uv run python -m backend.evaluations.run`。默认用临时 SQLite 和模拟客服，覆盖原有 17 条检索与 6 个 Agent 场景，以及 220 条合成检索和 30 条工单场景，共 273 条。另检查 2 条未发布 FAQ 是否被排除。结果用于回归比较，不代表线上模型质量。
 - 检索对照：运行 `uv run python -m backend.evaluations.compare --output output/compare.json`。同一语料比较纯 BM25 正分结果与生产 `hybrid.rank`，两组复用 `context.resolve`；17 条基础用例与 220 条合成用例（含多轮）中，218 条正例统计 Top1、Recall@5、MRR@5，19 条无答案用例统计拒答率。空分母记为 null。结果不代表真实流量或检索系统全链路。
 - 离线回放：运行 `uv run python -m backend.evaluations.replay --samples sample.json --answers answers.json --output output/replay.json`。样本按 `question` 去重，答案数组与样本顺序一一对应。匹配只检查必含文字且不含禁用文字，属于短语匹配，不是语义评估。`--answers` 完全离线；`--live` 仅用于手动验证，会使用环境变量和临时 SQLite 内置测试知识调用配置的模型，不读取生产数据；自定义样本加 `--live` 时需显式 `--allow-reviewed`。不要上传原始客户数据。
 - `backend.evaluations.run` 使用 `--output report.json` 保存分组通过数、检索首位命中率、工具参数与回复校验结果、客服请求 P50/P95 耗时和失败明细。失败时退出码非零。`--live` 仅运行基础用例，会调用配置的模型；自定义用例文件也不追加合成场景。
-- 本地 FAQ 结合 BM25、领域概念和倒数排名融合（RRF）。本地与 Dify 均按型号过滤并优先匹配所问属性。商品追问只从最近 6 条用户消息（含本轮）提取商品名和型号；有多个候选时提示澄清，切换到订单、物流或售后时停止沿用。Dify 单库超时或响应无效时，其他库和本地已审核 FAQ 仍可参与检索。
-- 回复使用最近 20 条消息及早期对话的有限词表摘要。客户可主动选择简短或详细风格，30 天后失效，可随时清除；失效不等同于立即物理删除。
-- 客户可为已结工单评分。员工看板展示时延、成功率、待处理量和评分。费用只在各轮用量与价格均完整时估算，缺失不代表免费。接口与价格配置见 [API.md](docs/API.md)。
 
 回放样本和答案示例，两段分别保存为 `sample.json` 和 `answers.json`：
 
@@ -45,32 +89,11 @@
 ["退货运费由商家承担，运费险按页面说明处理。"]
 ```
 
-## 界面预览
+## 知识检索、记忆与运营看板
 
-
-以下两张截图展示当前工作台，使用模拟数据。
-
-### 桌面端 · 客户接待
-
-<img src="docs/images/workbench-desktop.png" alt="桌面接待工作台：左侧会话列表、中间客户消息、右侧工作面板" width="1000">
-
-### 移动端 · 运营看板
-
-<img src="docs/images/workbench-mobile.png" alt="移动运营看板：工单指标、客户评分和每日会话趋势" width="320">
-
-## 项目能力
-
-- 接待工作台：提供客服对话、商品范围选择和接待上下文展示。`/api/v3/bots/chat/completions` 支持 `stream: true` 流式输出，DeepSeek / 智谱 / 火山引擎都会边生成边推送。
-- 知识问答：支持本地 FAQ/MySQL 知识数据，也预留 Dify Dataset 检索入口。
-- 业务工具：封装订单查询、物流查询和退款申请等售后能力。
-- 退款审批：退款申请先进入 `pending_approval`，经人工批准后才允许执行，避免 Agent 直接改动订单状态。
-- 会话持久化：保存会话、消息、工具调用记录，便于追踪一次回复的来源。
-- 质检复盘：按会话读取完整的多轮客户与客服消息，结合规则配置检查漏答、风险话术和工具使用情况，并保存质检结果。
-- FAQ 沉淀：将问答脱敏后提交候选，在「质检复盘」审核发布后才进入检索。
-- 多模型适配：兼容 DeepSeek、智谱、火山引擎和 OpenAI Compatible API。
-- MySQL 数据层：商品、订单、物流、FAQ、会话和质检数据统一落库，方便用 Navicat 查看。
-
-[本地复现指南](docs/README_LOCAL_REPRO.md) · [API 文档](docs/API.md)
+- 本地 FAQ 结合 BM25、领域概念和倒数排名融合（RRF）。本地与 Dify 均按型号过滤并优先匹配所问属性。商品追问只从最近 6 条用户消息（含本轮）提取商品名和型号；有多个候选时提示澄清，切换到订单、物流或售后时停止沿用。Dify 单库超时或响应无效时，其他库和本地已审核 FAQ 仍可参与检索。
+- 回复使用最近 20 条消息及早期对话的有限词表摘要。客户可主动选择简短或详细风格，30 天后失效，可随时清除；失效不等同于立即物理删除。
+- 客户可为已结工单评分。员工看板展示时延、成功率、待处理量和评分。费用只在各轮用量与价格均完整时估算，缺失不代表免费。接口与价格配置见 [API.md](docs/API.md)。
 
 ## 员工登录与统一模型
 
