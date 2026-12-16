@@ -21,9 +21,13 @@ export type ReviewItem = {
   };
   feedback: Feedback | null;
 };
-export type ReviewPage = { items: ReviewItem[]; has_more: boolean; can_review: boolean };
+export type ReviewPage = { items: ReviewItem[]; has_more: boolean; can_review: boolean; can_export: boolean };
 export type ReviewChange = { verdict: "useful" | "resolved" }
   | { verdict: "needs_fix"; comment: string; reason: Reason };
+export type SamplePreview = { question: string; correction: string };
+export type Sample = { question: string; required: string; forbidden: string };
+export type SampleFile = { version: number; samples: Sample[] };
+export type SampleChange = Sample & { revision: number };
 
 const path = (id: string) => `/api/support/tickets/${encodeURIComponent(id)}/ai-review`;
 
@@ -36,6 +40,16 @@ export const replyApi = {
   save(id: string, messageId: number, revision: number, change: ReviewChange, signal: AbortSignal) {
     return request<Feedback>(`${path(id)}/${messageId}`, {
       method: "POST", body: { ...change, revision }, signal
+    });
+  },
+  samplePreview(id: string, messageId: number, revision: number, signal: AbortSignal) {
+    return request<SamplePreview>(`${path(id)}/${messageId}/sample-preview`, {
+      method: "POST", body: { revision }, signal
+    });
+  },
+  sample(id: string, messageId: number, change: SampleChange, signal: AbortSignal) {
+    return request<SampleFile>(`${path(id)}/${messageId}/sample`, {
+      method: "POST", body: change, signal
     });
   }
 };

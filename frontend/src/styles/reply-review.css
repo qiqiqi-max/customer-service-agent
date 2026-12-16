@@ -61,9 +61,33 @@
   border-radius: 9px;
   padding: 9px;
 }
+.reply-sample {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+.reply-sample h4, .reply-sample-check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.reply-sample h4 { font-weight: 600; }
+.reply-sample h4 svg { color: var(--primary); }
+.reply-sample form { display: grid; gap: 10px; }
+.reply-sample .field { gap: 5px; }
+.reply-sample > small { line-height: 1.5; }
+.reply-sample-note {
+  display: grid;
+  gap: 4px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.reply-sample-check { min-height: 32px; cursor: pointer; }
+.reply-sample-check input { accent-color: var(--primary); width: 16px; height: 16px; flex: none; }
 @media (max-width: 760px) {
-  .reply-review :is(.btn, .icon-btn, select, .reply-controls label) { min-height: 44px; }
+  .reply-review :is(.btn, .icon-btn, select, textarea, .reply-controls label, .reply-sample-check) { min-height: 44px; }
   .reply-review .icon-btn { width: 44px; }
-  .reply-review :is(select, textarea) { font-size: 16px; }
+  .reply-review :is(select, textarea), .reply-sample input[type="text"] { font-size: 16px; }
   .reply-body { padding-inline: 12px; }
 }

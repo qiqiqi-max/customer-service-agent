@@ -519,8 +519,10 @@ The customer portal at `/customer` uses `X-Customer-Key` from `CUSTOMER_ACCESS_J
 | `POST /api/customer/tickets/{id}/messages` | Save another customer message. Send a JSON body with `message`. |
 | `POST /api/customer/tickets/{id}/handoff` | Request a human agent. |
 | `GET /api/support/tickets?status=active` | Use `status=closed` for completed work. Filter with `view=all`, `mine`, `waiting`, `unread`, `urgent` or `needs_fix`. The optional `q` matches a literal substring of an order ID, account ID, ticket ID or title (100 characters maximum). Filters apply before pagination. |
-| `GET /api/support/tickets/{id}/ai-review` | Returns `items`, `has_more` and `can_review`. AI answers are ordered newest first. Use an exclusive `before_id`, `limit` (1–20, default 10) and `only_open=true` to restrict the result to outstanding corrections. |
+| `GET /api/support/tickets/{id}/ai-review` | Returns `items`, `has_more`, `can_review` and `can_export` (`staff.can_review_faq`). AI answers are ordered newest first. Use an exclusive `before_id`, `limit` (1–20, default 10) and `only_open=true` to restrict the result to outstanding corrections. |
 | `POST /api/support/tickets/{id}/ai-review/{message_id}` | Submit a private assessment of an AI answer. Requires the current assignee, the staff member who closed the ticket, or an authorized FAQ reviewer. |
+| `POST /api/support/tickets/{id}/ai-review/{message_id}/sample-preview` | With `{"revision":2}` (the current feedback revision), return redacted `question` and `correction` for a resolved AI reply. |
+| `POST /api/support/tickets/{id}/ai-review/{message_id}/sample` | Build one downloadable evaluation sample from `revision`, `question`, `required` and `forbidden`. |
 | `GET /api/support/tickets/{id}/runs` | Returns AI execution runs for this ticket, newest first. Use `limit` (1–20, default 10) and an optional exclusive `before_id` cursor. Staff-only; customer credentials return 401 and a ticket outside the account scope returns 404. |
 | `POST /api/support/tickets/{id}/read` | Send `{"message_id":12}` for a customer message in this ticket. Returns the employee's furthest read message ID. |
 | `POST /api/support/tickets/{id}/priority` | The assignee sets `{"priority":"urgent"}` or `{"priority":"normal"}`. |
@@ -542,6 +544,14 @@ Staff queue rows include `priority`, `waiting_since` (Unix seconds or null), `un
 Staff queue rows also include `review_pending`, the number of open AI corrections on that ticket. Each review item pairs the preceding customer question with the original AI answer and its stored evidence. Evidence includes up to five redacted knowledge excerpts and up to twelve tool names and result states. Retrieved text does not establish that the model used it. Missing records produce `unknown`.
 
 Submit `{"verdict":"needs_fix","reason":"business","comment":"核对物流进度","revision":0}` to flag a reply. The allowed reasons are `knowledge`, `business`, `wording` and `other`. Corrections require a trimmed comment of 1–500 characters. For `useful` or `resolved`, send only the verdict and revision. Use revision 0 for the first assessment and the returned revision thereafter. A stale revision or invalid transition returns 409. Only an outstanding correction can be resolved. Resolution preserves the reason and comment. A resolved reply can be flagged again. The record stores the latest author and update time. Feedback never writes to customer messages, agent memory or FAQ candidates.
+
+Only a resolved AI reply with a stored feedback record can produce an evaluation sample. Both sample endpoints repeat the feedback permission, ownership and revision checks. A staff member without FAQ review permission receives 403, a ticket outside the reviewer's staff account scope returns 404, and an unresolved reply, invalid transition or stale revision returns 409. Send `{"revision":2}` (the current feedback revision) to the preview endpoint to receive `question` and `correction` after redaction. The sample endpoint accepts `question` (1–500 characters), `required` (1–100 characters; one contiguous phrase that must appear) and `forbidden` (0–100 characters; may be empty), all valid after trimming. `required` must not contain a non-empty `forbidden`. Invalid input returns 422. Each successful call returns one sample as a downloadable JSON attachment:
+
+```json
+{"version":1,"samples":[{"question":"...","required":"...","forbidden":"..."}]}
+```
+
+Neither endpoint writes to the database, edits the original answer, or trains or calls a model.
 
 `GET /api/support/tickets/{id}/runs` reads stored runs on demand and sets `Cache-Control: no-store`. Runs are ordered by descending `id`; `before_id` is exclusive, so the next page contains lower IDs. Each run exposes only whitelisted fields:
 

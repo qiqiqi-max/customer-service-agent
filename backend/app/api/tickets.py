@@ -1,6 +1,7 @@
 """Customer and staff entry points for support tickets."""
 
 import asyncio
+import json
 from typing import Literal
 
 from arkitect.utils.context import get_headers, set_headers
@@ -11,7 +12,7 @@ from starlette.datastructures import Headers
 from backend.app.agents import memory
 from backend.app.repositories import tickets as ticket_store
 from backend.app.repositories import reply_review, ticket_reviews, ticket_work
-from backend.app.services import ticket_assistant
+from backend.app.services import evaluation_sample, ticket_assistant
 from backend.app.services.ticket_events import subscribe
 from backend.model_connection import use_model_connection
 from backend.business_services import BusinessServiceError, get_business_service
@@ -78,6 +79,16 @@ class ReplyFeedback(QueueAction):
         elif self.reason or self.comment:
             raise ValueError("仅在纠正时填写问题类型和修正建议。")
         return self
+
+
+class EvaluationPreview(QueueAction):
+    revision: int = Field(strict=True, ge=0, lt=2147483647)
+
+
+class EvaluationSubmission(EvaluationPreview):
+    question: str
+    required: str
+    forbidden: str = ""
 
 
 class InternalNote(QueueAction):
@@ -265,6 +276,28 @@ def ticket_router(authenticate_staff) -> APIRouter:
         return await _store(reply_review.save, ticket_id, staff, message_id, payload.verdict,
                             payload.reason, payload.comment, payload.revision)
 
+    @router.post("/api/support/tickets/{ticket_id}/ai-review/{message_id}/sample-preview")
+    async def preview_evaluation_sample(ticket_id: str, message_id: int, payload: EvaluationPreview,
+                                        staff: StaffPrincipal = Depends(staff_only)):
+        if not staff.can_review_faq:
+            raise HTTPException(403, "需要 FAQ 审核权限。")
+        if not 1 <= message_id <= 2147483647:
+            raise HTTPException(422, "消息编号无效。")
+        return await _store(reply_review.sample_preview, ticket_id, staff, message_id, payload.revision)
+
+    @router.post("/api/support/tickets/{ticket_id}/ai-review/{message_id}/sample")
+    async def download_evaluation_sample(ticket_id: str, message_id: int, payload: EvaluationSubmission,
+                                         staff: StaffPrincipal = Depends(staff_only)):
+        if not staff.can_review_faq:
+            raise HTTPException(403, "需要 FAQ 审核权限。")
+        if not 1 <= message_id <= 2147483647:
+            raise HTTPException(422, "消息编号无效。")
+        document = await _store(reply_review.sample, ticket_id, staff, message_id, payload.revision,
+                                payload.question, payload.required, payload.forbidden)
+        return Response(content=json.dumps(document, ensure_ascii=False), media_type="application/json",
+                        headers={"Content-Disposition": 'attachment; filename="evaluation-sample.json"',
+                                 "Cache-Control": "no-store"})
+
     @router.post("/api/support/tickets/{ticket_id}/read")
     async def mark_read(ticket_id: str, payload: ReadCursor, staff: StaffPrincipal = Depends(staff_only)):
         return await _store(ticket_work.mark_read, ticket_id, staff, payload.message_id)
@@ -415,6 +448,10 @@ async def _store(function, *args):
         return await asyncio.to_thread(function, *args)
     except ticket_store.TicketNotFound as exc:
         raise HTTPException(404, "工单不存在。") from exc
+    except reply_review.SampleForbidden as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except evaluation_sample.SampleInvalid as exc:
+        raise HTTPException(422, str(exc)) from exc
     except (ticket_store.TicketConflict, RefundError) as exc:
         raise HTTPException(409, str(exc)) from exc
 

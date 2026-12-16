@@ -1,7 +1,10 @@
-import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, RefreshCw, ScanSearch } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, FlaskConical, RefreshCw, ScanSearch } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
-import { replyApi, type ReviewChange, type ReviewItem, type ReviewPage, type Reason } from "../api/replyReview";
+import {
+  replyApi, type ReviewChange, type ReviewItem, type ReviewPage, type Reason
+} from "../api/replyReview";
+import { SampleExport } from "./SampleExport";
 import "../styles/reply-review.css";
 
 type Props = {
@@ -46,6 +49,7 @@ export function ReplyReview({ ticketId, pending, busy, onChanged, onAdopt }: Pro
   const [editing, setEditing] = useState(false);
   const [comment, setComment] = useState("");
   const [reason, setReason] = useState<Reason>("knowledge");
+  const [sampleOpen, setSampleOpen] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const item = page?.items[index];
   const feedback = item?.feedback;
@@ -70,6 +74,10 @@ export function ReplyReview({ ticketId, pending, busy, onChanged, onAdopt }: Pro
     });
     return () => controller.current?.abort();
   }, [ticketId, open, onlyOpen, version]);
+
+  useEffect(() => {
+    setSampleOpen(false);
+  }, [ticketId, open, index, item?.message_id, version]);
 
   async function move(step: number) {
     if (!page || !item || locked) return;
@@ -162,6 +170,21 @@ export function ReplyReview({ ticketId, pending, busy, onChanged, onAdopt }: Pro
           {feedback.comment && <p>{feedback.comment}</p>}
           <small>最近更新 · {feedback.author_id} · {new Date(feedback.updated_at * 1000).toLocaleString("zh-CN")}</small>
         </div>}
+        {page.can_export && feedback?.verdict === "resolved" && !sampleOpen && <div className="reply-controls">
+          <button type="button" className="btn sm" disabled={locked || conflict}
+            onClick={() => setSampleOpen(true)}>
+            <FlaskConical size={14} />生成评测样本
+          </button>
+        </div>}
+        {sampleOpen && feedback?.verdict === "resolved" && <SampleExport
+          key={`${item.message_id}:${feedback.revision}`}
+          ticketId={ticketId}
+          messageId={item.message_id}
+          revision={feedback.revision}
+          locked={locked}
+          onClose={() => setSampleOpen(false)}
+          onReloadReview={reload}
+        />}
         {!page.can_review ? <small>当前为只读，负责人、结单人或审核员可提交复核。</small>
         : editing ? <form onSubmit={event => {
           event.preventDefault();

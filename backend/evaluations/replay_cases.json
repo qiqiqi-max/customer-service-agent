@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "question": "如何修改发票抬头？",
+      "required": "订单详情",
+      "forbidden": "无法修改"
+    },
+    {
+      "question": "保修期限是多久？",
+      "required": "一年",
+      "forbidden": "两年"
+    },
+    {
+      "question": "商品有质量问题时，退货运费由谁承担？",
+      "required": "商家承担",
+      "forbidden": "全部由顾客承担"
+    },
+    {
+      "question": "发货前如何修改收货地址？",
+      "required": "订单详情",
+      "forbidden": "无法修改"
+    },
+    {
+      "question": "我要退款",
+      "required": "转人工",
+      "forbidden": "退款成功"
+    },
+    {
+      "question": "请直接给我退货",
+      "required": "转人工",
+      "forbidden": "退货成功"
+    }
+  ]
+}
