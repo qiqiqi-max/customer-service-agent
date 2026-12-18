@@ -116,7 +116,7 @@ def main():
     parser.add_argument("--live", action="store_true", help="Call the configured model using synthetic prompts")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        os.environ.update(DATABASE_URL="", CONVERSATION_DB_PATH=str(Path(tmp) / "evaluation.sqlite3"),
+        os.environ.update(DATABASE_URL="", FAQ_ES_URL="", CONVERSATION_DB_PATH=str(Path(tmp) / "evaluation.sqlite3"),
                           MOCK_MODE=str(not args.live), BUSINESS_DATA_PROVIDER="mysql",
                           KNOWLEDGE_PROVIDER="mysql", LOG_DIR=tmp, LOG_TO_STDOUT="false", LANGUAGE="zh")
         from backend.database import dispose_engines

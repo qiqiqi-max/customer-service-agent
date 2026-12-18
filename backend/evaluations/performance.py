@@ -78,7 +78,7 @@ async def run_benchmark():
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         os.environ.update(
-            DATABASE_URL="", CONVERSATION_DB_PATH=str(Path(tmp) / "benchmark.sqlite3"),
+            DATABASE_URL="", FAQ_ES_URL="", CONVERSATION_DB_PATH=str(Path(tmp) / "benchmark.sqlite3"),
             LOG_DIR=tmp, LOG_TO_STDOUT="false", MOCK_MODE="true", KNOWLEDGE_PROVIDER="dify",
             DIFY_API_KEY="offline", DIFY_DATASET_ID="catalog", DIFY_FAQ_DATASET_ID="faq",
             DIFY_RETRIEVAL_TIMEOUT_SECONDS="5",

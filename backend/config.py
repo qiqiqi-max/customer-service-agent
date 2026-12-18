@@ -11,6 +11,7 @@
 
 import math
 import os
+import re
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -33,6 +34,19 @@ bucket_name = os.getenv("BUCKET_NAME", "")
 use_server_auth = os.getenv("USE_SERVER_AUTH", "False").lower() in ("true", "1", "t")
 mock_mode = os.getenv("MOCK_MODE", "False").lower() in ("true", "1", "t", "yes")
 knowledge_provider = os.getenv("KNOWLEDGE_PROVIDER", "volcengine").lower()
+faq_es_url = os.getenv("FAQ_ES_URL", "").strip().rstrip("/")
+faq_es_index = os.getenv("FAQ_ES_INDEX", "customer-faq-v1")
+faq_es_api_key = os.getenv("FAQ_ES_API_KEY", "")
+faq_es_timeout = float(os.getenv("FAQ_ES_TIMEOUT", "2"))
+if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,127}", faq_es_index):
+    raise ValueError("FAQ_ES_INDEX must be a single lowercase index name.")
+if not math.isfinite(faq_es_timeout) or faq_es_timeout <= 0:
+    raise ValueError("FAQ_ES_TIMEOUT must be a positive finite number.")
+faq_embedding_dir = Path(os.getenv("FAQ_EMBEDDING_DIR") or BASE_DIR / "output" / "bge-small-zh-v1.5")
+faq_embedding_enabled = os.getenv("FAQ_EMBEDDING_ENABLED", "true").lower() in ("true", "1", "yes")
+faq_embedding_min_score = float(os.getenv("FAQ_EMBEDDING_MIN_SCORE", "0.65"))
+if not 0 < faq_embedding_min_score <= 1:
+    raise ValueError("FAQ_EMBEDDING_MIN_SCORE must be in (0, 1].")
 dify_api_key = os.getenv("DIFY_API_KEY", "")
 dify_base_url = os.getenv("DIFY_BASE_URL", "https://api.dify.ai/v1")
 dify_dataset_id = os.getenv("DIFY_DATASET_ID", "")

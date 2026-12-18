@@ -18,7 +18,7 @@ import pandas as pd
 from arkitect.types.llm.model import ActionDetail, ArkMessage, ToolDetail
 from backend.observability import elapsed_ms, log_event, monotonic
 from sqlalchemy import case, insert, or_, select
-from backend.app.knowledge import context, hybrid
+from backend.app.knowledge import context, elastic, embedding, hybrid
 from backend.app.knowledge.dify_rank import evidence_text, select_evidence
 from tos import TosClientV2
 from tos.exceptions import TosServerError
@@ -278,6 +278,28 @@ def _search_mysql_faq(
     )
     if reviewed_only:
         stmt = stmt.where(faq_documents.c.source == "reviewed")
+    if config.faq_es_url and config.faq_embedding_enabled:
+        try:
+            return elastic.search(query, account_id, reviewed_only, stmt, limit)
+        except Exception as exc:
+            # Skip the local vector scan on large installations during an outage.
+            log_event("knowledge.es_fallback", level="warning", error_type=type(exc).__name__)
+    elif config.faq_embedding_enabled and config.faq_embedding_dir.is_dir():
+        # Use the approved scope before any lexical WHERE/LIMIT. Never truncate the
+        # vector corpus silently or hold a database connection during inference.
+        with get_engine().connect() as conn:
+            rows = conn.execute(stmt.order_by(faq_documents.c.id).limit(embedding.MAX_DOCUMENTS + 1)).mappings().all()
+        if not rows:
+            return []
+        if len(rows) <= embedding.MAX_DOCUMENTS:
+            try:
+                scores = embedding.load(config.faq_embedding_dir).scores(query, rows)
+            except Exception as exc:
+                log_event("knowledge.embedding_fallback", level="warning", error_type=type(exc).__name__)
+            else:
+                return hybrid.rank(query, rows, limit, dense_scores=scores, threshold=config.faq_embedding_min_score)
+        else:
+            log_event("knowledge.embedding_fallback", level="warning", error_type="CorpusTooLarge")
     exact = (faq_documents.c.question.contains(query, autoescape=True)
              | faq_documents.c.answer.contains(query, autoescape=True))
     terms = hybrid.candidate_terms(query)

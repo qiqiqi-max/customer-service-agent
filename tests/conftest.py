@@ -12,6 +12,8 @@ from backend.seed_data import ensure_seed_data
 def isolated_database():
     """Run the suite against a throwaway SQLite file instead of the developer database."""
     original_url = config.database_url
+    original_es_url = config.faq_es_url
+    config.faq_es_url = ""
     original_path = config.conversation_db_path
     with tempfile.TemporaryDirectory() as tmp_dir:
         config.database_url = ""
@@ -24,4 +26,5 @@ def isolated_database():
         finally:
             dispose_engines()
             config.database_url = original_url
+            config.faq_es_url = original_es_url
             config.conversation_db_path = original_path

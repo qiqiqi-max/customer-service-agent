@@ -431,6 +431,7 @@ def _run_live(samples: list[dict]) -> dict:
                     "conversation_db_path",
                     "mock_mode",
                     "knowledge_provider",
+                    "faq_es_url",
                     "business_data_provider",
                     "dify_api_key",
                     "dify_dataset_id",
@@ -444,6 +445,7 @@ def _run_live(samples: list[dict]) -> dict:
             config.conversation_db_path = str(Path(tmp) / "replay.sqlite3")
             config.mock_mode = False
             config.knowledge_provider = "mysql"
+            config.faq_es_url = ""
             config.business_data_provider = "mysql"
             config.dify_api_key = ""
             config.dify_dataset_id = ""

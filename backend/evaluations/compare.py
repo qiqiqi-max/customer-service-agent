@@ -1,9 +1,8 @@
-"""Reproducible offline comparison of lexical BM25 and the production ranker.
+"""Offline comparison of BM25, domain concepts and optional local BGE rankers.
 
-Both rankers see the same full document set for a corpus. Documents get stable
+All rankers see the same full document set for a corpus. Documents get stable
 ids and a fixed score of 5, unpublished cases are excluded, and multi-turn
-queries go through the existing context resolver. Nothing here opens a
-database, calls a model, or touches the network.
+queries go through the existing context resolver. No network calls.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 
-from backend.app.knowledge import context, hybrid
+from backend.app.knowledge import context, embedding, hybrid
 from backend.evaluations.scenarios import build_cases
 
 CASES = Path(__file__).with_name("cases.json")
@@ -25,6 +24,8 @@ LIMIT = 5
 ACCOUNT = "offline-compare"
 LEXICAL = "lexical_bm25"
 RANKERS = (LEXICAL, "hybrid")
+DENSE = "embedding"
+DUAL = "bm25_embedding_rrf"
 
 
 @dataclass(frozen=True)
@@ -150,8 +151,14 @@ def _rank(hits, target):
     return 0
 
 
-def evaluate_examples(examples, documents) -> list[dict]:
-    """Run both rankers on the resolved query of every example."""
+def evaluate_examples(examples, documents, encoder=None, threshold=0.65) -> list[dict]:
+    """Warm document vectors once. Each timed encoder path embeds the query independently."""
+    rankers = {LEXICAL: lexical_rank, "hybrid": hybrid_rank}
+    if encoder is not None:
+        encoder.documents(documents)
+        rankers[DENSE] = lambda q, docs: hybrid.dense_rank(docs, encoder.scores(q, docs), LIMIT, threshold)
+        rankers[DUAL] = lambda q, docs: hybrid.rank(q, docs, LIMIT, dense_scores=encoder.scores(q, docs),
+                                                   threshold=threshold)
     rows = []
     for example in examples:
         resolution = resolve_example(example)
@@ -160,7 +167,7 @@ def evaluate_examples(examples, documents) -> list[dict]:
             "query": resolution.query,
             "ambiguous": resolution.ambiguous,
         }
-        for name, ranker in ((LEXICAL, lexical_rank), ("hybrid", hybrid_rank)):
+        for name, ranker in rankers.items():
             start = perf_counter()
             hits = [] if resolution.ambiguous else ranker(resolution.query, documents)
             row[name] = {
@@ -191,7 +198,7 @@ def _metric_block(rows, name: str) -> dict:
     }
 
 
-def _group_metrics(rows) -> dict[str, dict]:
+def _group_metrics(rows, rankers) -> dict[str, dict]:
     grouped = {}
     for row in rows:
         grouped.setdefault(row["group"], []).append(row)
@@ -199,7 +206,7 @@ def _group_metrics(rows) -> dict[str, dict]:
         group: {
             "positives": sum(row["target"] is not None for row in members),
             "negatives": sum(row["target"] is None for row in members),
-            "metrics": {name: _metric_block(members, name) for name in RANKERS},
+            "metrics": {name: _metric_block(members, name) for name in rankers},
         }
         for group, members in grouped.items()
     }
@@ -212,10 +219,10 @@ def _quality(row, name: str) -> int:
     return 0 if not row[name]["hits"] else 1
 
 
-def _changes(rows) -> dict:
+def _changes(rows, before=LEXICAL, after="hybrid") -> dict:
     improved, declined, unchanged, details = [], [], [], []
     for row in rows:
-        baseline, candidate = _quality(row, LEXICAL), _quality(row, "hybrid")
+        baseline, candidate = _quality(row, before), _quality(row, after)
         direction = ("improved" if candidate < baseline
                      else "declined" if candidate > baseline else "unchanged")
         if direction == "improved":
@@ -233,15 +240,15 @@ def _changes(rows) -> dict:
             "target": row["target"],
             "resolved": row["query"],
             "ambiguous": row["ambiguous"],
-            "hybrid_rank": row["hybrid"]["rank"],
-            "lexical_bm25_rank": row[LEXICAL]["rank"],
-            "hybrid_hit": bool(row["hybrid"]["hits"]),
-            "lexical_bm25_hit": bool(row[LEXICAL]["hits"]),
+            **{f"{key}_rank": row[key]["rank"] for key in (before, after)},
+            **{f"{key}_hit": bool(row[key]["hits"]) for key in (before, after)},
+            **{f"{key}_first": next((hit.get("question") for hit in row[key]["hits"]), None)
+               for key in (before, after)},
             "direction": direction,
         })
     return {
-        "baseline": LEXICAL,
-        "candidate": "hybrid",
+        "baseline": before,
+        "candidate": after,
         "improved": len(improved),
         "declined": len(declined),
         "unchanged": len(unchanged),
@@ -284,7 +291,7 @@ def _digest(documents, examples) -> str:
     return hashlib.sha256(content.encode("utf8")).hexdigest()
 
 
-def _corpus_report(corpus: dict, rows) -> dict:
+def _corpus_report(corpus: dict, rows, rankers=RANKERS) -> dict:
     documents, examples = corpus["documents"], corpus["examples"]
     positives = sum(example["target"] is not None for example in examples)
     return {
@@ -294,10 +301,11 @@ def _corpus_report(corpus: dict, rows) -> dict:
         "negatives": len(examples) - positives,
         "unpublished_excluded": corpus["unpublished_excluded"],
         "sha256": _digest(documents, examples),
-        "metrics": {name: _metric_block(rows, name) for name in RANKERS},
-        "groups": _group_metrics(rows),
+        "metrics": {name: _metric_block(rows, name) for name in rankers},
+        "groups": _group_metrics(rows, rankers),
         "changes": _changes(rows),
-        "latency_ms": {name: _latency(rows, name) for name in RANKERS},
+        **({"dual_changes": _changes(rows, "hybrid", DUAL)} if DUAL in rankers else {}),
+        "latency_ms": {name: _latency(rows, name) for name in rankers},
     }
 
 
@@ -306,13 +314,14 @@ def compare_corpus(corpus: dict) -> dict:
     return _corpus_report(corpus, rows)
 
 
-def build_report() -> dict:
+def build_report(encoder=None, threshold=0.65) -> dict:
+    rankers = RANKERS if encoder is None else (*RANKERS, DENSE, DUAL)
     corpora = {
         "cases": load_cases_corpus(),
         "scenarios": load_scenario_corpus(),
     }
     rows = {
-        name: evaluate_examples(corpus["examples"], corpus["documents"])
+        name: evaluate_examples(corpus["examples"], corpus["documents"], encoder, threshold)
         for name, corpus in corpora.items()
     }
     merged = [row for name in ("cases", "scenarios") for row in rows[name]]
@@ -320,16 +329,17 @@ def build_report() -> dict:
     return {
         "mode": "offline",
         "limit": LIMIT,
-        "rankers": list(RANKERS),
+        "rankers": list(rankers),
+        **(_supplement(encoder, threshold, rankers, merged) if encoder is not None else {}),
         "corpora": {
-            name: _corpus_report(corpus, rows[name])
+            name: _corpus_report(corpus, rows[name], rankers)
             for name, corpus in corpora.items()
         },
         "overall": {
             "positives": sum(row["target"] is not None for row in merged),
             "negatives": sum(row["target"] is None for row in merged),
-            "metrics": {name: _metric_block(merged, name) for name in RANKERS},
-            "latency_ms": {name: _latency(merged, name) for name in RANKERS},
+            "metrics": {name: _metric_block(merged, name) for name in rankers},
+            "latency_ms": {name: _latency(merged, name) for name in rankers},
             "changes": {
                 key: changes[key] for key in ("improved", "declined", "unchanged")
             },
@@ -337,11 +347,38 @@ def build_report() -> dict:
     }
 
 
+def _supplement(encoder, threshold, rankers, merged):
+    # Keep the pre-existing 237-query benchmark and supplemental paraphrases separate.
+    corpus = load_cases_corpus()
+    questions = json.loads(CASES.read_text(encoding="utf8"))["documents"]
+    queries = json.loads(CASES.with_name("paraphrases.json").read_text(encoding="utf8"))
+    corpus["examples"] = [
+        dict(index=i, group=key or "无答案", case=query, turns=(query,),
+             target=questions[key][0] if key else None)
+        for i, (query, key) in enumerate(queries)
+    ]
+    rows = evaluate_examples(corpus["examples"], corpus["documents"], encoder, threshold)
+    changes = _changes(merged, "hybrid", DUAL)
+    return {
+        "encoder": {"model": embedding.MODEL, "revision": embedding.REVISION, "min_score": threshold},
+        "dual_changes": {key: changes[key] for key in ("improved", "declined", "unchanged")},
+        "paraphrases": _corpus_report(corpus, rows, rankers),
+    }
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="Write the JSON report to this file")
+    parser.add_argument("--embedding", action="store_true", help="Require local BGE and compare all four rankers")
+    parser.add_argument("--model-dir", type=Path, default=embedding.DEFAULT_DIR)
+    parser.add_argument("--min-score", type=float, default=0.65)
     args = parser.parse_args(argv)
-    content = json.dumps(build_report(), ensure_ascii=False, indent=2)
+    if not 0 < args.min_score <= 1:
+        parser.error("--min-score must be in (0, 1]")
+    if args.embedding and not args.model_dir.is_dir():
+        parser.error("Install weights with python -m backend.tools.download_embedding or specify --model-dir")
+    report = build_report(embedding.load(args.model_dir), args.min_score) if args.embedding else build_report()
+    content = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(content + "\n", encoding="utf8")

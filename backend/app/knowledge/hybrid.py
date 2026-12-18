@@ -1,4 +1,4 @@
-"""Local FAQ ranking using lexical BM25 and sparse domain concepts."""
+"""Local FAQ rankers sharing lexical scoring, domain constraints and RRF."""
 
 import math
 import re
@@ -81,14 +81,31 @@ def candidate_terms(query):
     return list(dict.fromkeys([*expanded, *tokens(value)]))[:40]
 
 
-def rank(query, documents, limit):
-    """Fuse independent rankings, then prioritize exact questions and specific evidence."""
+def rrf(*rankings):
+    fused = Counter()
+    for scores in rankings:
+        for index, key in enumerate(sorted(scores, key=scores.get, reverse=True), 1):
+            if scores[key] > 0:
+                fused[key] += 1 / (60 + index)
+    return fused
+
+
+def dense_rank(documents, scores, limit, threshold):
+    hits = [doc for doc in documents if scores[doc["id"]] >= threshold]
+    hits.sort(key=lambda doc: scores[doc["id"]], reverse=True)
+    return [dict(doc) for doc in hits[:limit]]
+
+
+def rank(query, documents, limit, *, dense_scores=None, sparse_scores=None, threshold=0.65):
+    """Fuse BM25 with BGE when available, otherwise preserve the concept ranker."""
     query = normalize(query)
+    if not query.strip():
+        return []
     lexical = set(tokens(query[:256]))
     meaning = concepts(query)
     models = set(MODEL.findall(query))
     requested = attributes(query)
-    candidates = []
+    candidates, dense = [], {}
     df = Counter()
     for doc in documents:
         question = normalize(doc["question"])
@@ -101,32 +118,44 @@ def rank(query, documents, limit):
         match = query in question or query in answer
         # A broad topic alone (e.g. refund) cannot answer a specific follow-up.
         related = (shared - GENERIC) and (len(shared) >= 2 or len(lexical) <= 2)
-        if not match and len(lexical & question_terms.keys()) < 2 and not related and not (models and relevant):
+        sparse_match = match or len(lexical & question_terms.keys()) >= 2 or related or (models and relevant)
+        if sparse_scores is not None:
+            sparse_match = sparse_match and doc["id"] in sparse_scores
+        if dense_scores is not None and dense_scores.get(doc["id"], 0) >= threshold:
+            dense[doc["id"]] = dense_scores[doc["id"]]
+        if not sparse_match and doc["id"] not in dense:
             continue
         terms = question_terms + Counter(tokens(answer[:512]))
-        df.update(terms.keys())
+        if sparse_match and sparse_scores is None:
+            df.update(terms.keys())
+        elif not sparse_match:
+            terms = None  # Vector-only hits get no lexical vote or effect on IDF.
         cosine = len(shared) / math.sqrt(max(1, len(meaning) * len(concepts(question))))
         candidates.append((doc, terms, cosine, question == query, match, len(relevant)))
     if not candidates:
         return []
-    count = len(candidates)
-    avg = sum(terms.total() for _, terms, *_ in candidates) / count or 1
+    sparse = [row for row in candidates if row[1] is not None]
+    count = len(sparse)
+    avg = sum(row[1].total() for row in sparse) / max(count, 1) or 1
+    if dense_scores is not None:
+        lexical.update(candidate_terms(query))
     bm25, semantic = {}, {}
-    for doc, terms, similarity, *_ in candidates:
+    for doc, terms, similarity, *_ in sparse:
+        if sparse_scores is not None:
+            # Elasticsearch has corpus-wide IDF. Recomputing on Top-K biases RRF.
+            bm25[doc["id"]] = sparse_scores[doc["id"]]
+            continue
         norm = 1.2 * (0.25 + 0.75 * terms.total() / avg)
         bm25[doc["id"]] = sum(
             math.log(1 + (count - df[t] + 0.5) / (df[t] + 0.5)) * terms[t] * 2.2 / (terms[t] + norm)
             for t in sorted(lexical & terms.keys())
         )
         semantic[doc["id"]] = similarity
-    fused = Counter()
-    for scores in (bm25, semantic):
-        for index, key in enumerate(sorted(scores, key=scores.get, reverse=True), 1):
-            if scores[key] > 0:
-                fused[key] += 1 / (60 + index)
+    fused = rrf(bm25, semantic if dense_scores is None else dense)
 
     def score(row):
         doc, _, similarity, exact, match, relevance = row
-        return (exact, match, relevance, fused[doc["id"]] + similarity / 100, doc["score"], doc["id"])
+        bonus = similarity / 100 if dense_scores is None else 0
+        return (exact, match, relevance, fused[doc["id"]] + bonus, doc["score"], doc["id"])
 
     return [dict(row[0]) for row in sorted(candidates, key=score, reverse=True)[:limit]]
